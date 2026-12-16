@@ -877,7 +877,7 @@
         </div>
         <div id="visible-veloroutes-list" style="display:flex;flex-direction:column;gap:5px;max-height:165px;overflow-y:auto;font-size:12px;"></div>
       </div>
-      <div id="app-version" style="text-align:right;font-size:10px;color:#94a3b8;">Mise à jour : 16/12/2026 à 20:37</div>
+      <div id="app-version" style="text-align:right;font-size:10px;color:#94a3b8;">Mise à jour : 16/12/2026 à 20:51</div>
     </aside>
 
     <main id="map-container">
@@ -1459,6 +1459,13 @@ const SurfaceAnalysis = (() => {
     return { networks, incompleteWays };
   }
 
+  function addRun(runs, category, from, to) {
+    const last = runs[runs.length - 1];
+    const end = last && last.coords[last.coords.length - 1];
+    if (last && last.category === category && end[0] === from[0] && end[1] === from[1]) last.coords.push(to);
+    else runs.push({ category, coords: [from, to] });
+  }
+
   function fromBRouter(rawCoords, displayedCoords, messages) {
     const validCoords = coords => Array.isArray(coords) && coords.length >= 2 &&
       coords.every(point => Array.isArray(point) && Number.isFinite(point[0]) &&
@@ -1543,16 +1550,19 @@ const SurfaceAnalysis = (() => {
 
     const meters = { cycleway: 0, road: 0, gravel: 0, unknown: 0 };
     let cyclingMeters = 0;
+    const runs = [];
     for (let i = 1; i < displayedCoords.length; i++) {
       const from = displayedCoords[i - 1], to = displayedCoords[i];
       const information = edgeCategories.get(edgeKey(from, to));
       const span = distance(from, to);
       meters[information ? information.category : 'unknown'] += span;
+      addRun(runs, information ? information.category : 'unknown', from, to);
       if (information && information.cycling) cyclingMeters += span;
     }
     return {
       totalMeters,
       meters,
+      runs,
       cyclingMeters,
       message: 'Estimation des revêtements depuis les tronçons BRouter/OpenStreetMap. Les tronçons modifiés, ambigus ou sans surface renseignée restent inconnus.'
     };
@@ -1660,7 +1670,7 @@ const SurfaceAnalysis = (() => {
       match.category !== nearest.category) ? 'unknown' : nearest.category;
   }
 
-  function analyze(coords, elements) {
+  function analyze(coords, elements, runs) {
     const grid = makeIndex(elements);
     const meters = { cycleway: 0, road: 0, gravel: 0, unknown: 0 };
     for (let i = 1; i < coords.length; i++) {
@@ -1671,7 +1681,12 @@ const SurfaceAnalysis = (() => {
       for (let j = 0; j < samples; j++) {
         const ratio = (j + 0.5) / samples;
         const point = [from[0] + (to[0] - from[0]) * ratio, from[1] + (to[1] - from[1]) * ratio];
-        meters[matchSample(point, from, to, grid)] += span / samples;
+        const category = matchSample(point, from, to, grid);
+        meters[category] += span / samples;
+        if (runs) {
+          const at = r => [from[0] + (to[0] - from[0]) * r, from[1] + (to[1] - from[1]) * r];
+          addRun(runs, category, j ? at(j / samples) : from, j + 1 < samples ? at((j + 1) / samples) : to);
+        }
       }
     }
     return meters;
@@ -2336,6 +2351,13 @@ const VeloGeocoding = (() => {
     const catalogLayerGroup = L.layerGroup({ pane: 'veloroutesPane' }).addTo(map);
     const activeVelorouteGroup = L.layerGroup({ pane: 'veloroutesPane' }).addTo(map);
     const routeLayerGroup = L.layerGroup({ pane: 'veloroutesPane' }).addTo(map);
+    map.createPane('surfacePane');
+    map.getPane('surfacePane').style.zIndex = 490;
+    map.getPane('surfacePane').style.pointerEvents = 'none';
+    const surfaceOverlayGroup = L.layerGroup().addTo(map);
+    // Les couleurs de revêtement disparaissent en même temps que le tracé.
+    const clearRouteLines = routeLayerGroup.clearLayers.bind(routeLayerGroup);
+    routeLayerGroup.clearLayers = () => { surfaceOverlayGroup.clearLayers(); return clearRouteLines(); };
     const routeArrowsGroup = L.layerGroup().addTo(map);
     const circuitsLayerGroup = L.layerGroup({ pane: 'veloroutesPane' }).addTo(map);
     const searchAreaLayerGroup = L.layerGroup().addTo(map);
@@ -4412,7 +4434,20 @@ const VeloGeocoding = (() => {
       };
     }
 
+    const SURFACE_COLORS = { cycleway: '#059669', road: '#0284c7', gravel: '#f59e0b', unknown: '#94a3b8' };
+
+    function paintRouteSurfaces(summary) {
+      surfaceOverlayGroup.clearLayers();
+      if (!summary || !summary.runs || !summary.runs.length) return;
+      const style = { pane: 'surfacePane', interactive: false, opacity: 1, lineCap: 'round', lineJoin: 'round' };
+      L.polyline(summary.runs.map(run => run.coords), { ...style, color: '#ffffff', weight: 9 }).addTo(surfaceOverlayGroup);
+      summary.runs.forEach(run => {
+        L.polyline(run.coords, { ...style, color: SURFACE_COLORS[run.category], weight: 6 }).addTo(surfaceOverlayGroup);
+      });
+    }
+
     function renderSurfaceSummary(summary) {
+      paintRouteSurfaces(summary);
       const total = summary.totalMeters;
       const entries = [
         ['dist-cycleway', 'cycleway'],
@@ -4440,7 +4475,7 @@ const VeloGeocoding = (() => {
         });
         return;
       }
-      if (routeObj.surfaceSummary && !force) {
+      if (routeObj.surfaceSummary && routeObj.surfaceSummary.runs && !force) {
         renderSurfaceSummary(routeObj.surfaceSummary);
         return;
       }
@@ -4481,13 +4516,15 @@ const VeloGeocoding = (() => {
             routeObj.surfaceSummary = unavailable(`Revêtements Overpass indisponibles : ${result.error}`);
           } else {
             try {
-              const meters = SurfaceAnalysis.analyze(coords, result.elements);
+              const runs = [];
+              const meters = SurfaceAnalysis.analyze(coords, result.elements, runs);
               const known = meters.cycleway + meters.road + meters.gravel;
               routeObj.surfaceSummary = known === 0 && previousKnown
                 ? { ...previousSummary, message: 'Aucune correspondance fiable trouvée par Overpass. La dernière estimation reste affichée.' }
                 : {
                     totalMeters,
                     meters,
+                    runs,
                     message: known > 0
                       ? `Estimation sur ${(totalMeters / 1000).toFixed(1)} km de géométrie : étiquettes OSM rapprochées du tracé (12 m maximum). Zones ambiguës ou non renseignées : inconnues.`
                       : 'Aucune surface OSM ne correspond de façon suffisamment fiable à ce tracé ; tout reste inconnu.'
@@ -7360,7 +7397,7 @@ const VeloGeocoding = (() => {
         sourceDescription: String(route.sourceDescription || 'Origine du parcours non précisée.'),
         directionKnown: Boolean(route.directionKnown),
         surfaceAnalysisEligible: Boolean(route.surfaceAnalysisEligible),
-        surfaceSummary: route.surfaceSummary || null
+        surfaceSummary: route.surfaceSummary ? { ...route.surfaceSummary, runs: undefined } : null
       };
     }
 
