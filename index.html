@@ -877,7 +877,7 @@
         </div>
         <div id="visible-veloroutes-list" style="display:flex;flex-direction:column;gap:5px;max-height:165px;overflow-y:auto;font-size:12px;"></div>
       </div>
-      <div id="app-version" style="text-align:right;font-size:10px;color:#94a3b8;">Mise à jour : 16/12/2026 à 20:51</div>
+      <div id="app-version" style="text-align:right;font-size:10px;color:#94a3b8;">Mise à jour : 16/12/2026 à 21:01</div>
     </aside>
 
     <main id="map-container">
@@ -2675,6 +2675,7 @@ const VeloGeocoding = (() => {
           : 'Tracé direct provisoire : aucun routage sur le réseau n’a été obtenu.',
         surfaceAnalysisEligible: Boolean(routed),
         surfaceSummary: routed ? routed.surfaceSummary : null,
+        track: routed ? routed.track : null,
         directionKnown: true
       });
       if (requestId !== customDrawRequestId || state.planMode !== 'draw') return;
@@ -2931,6 +2932,7 @@ const VeloGeocoding = (() => {
             return {
               coords,
               distanceMeters,
+              track: feature.geometry.coordinates.map(c => [c[1], c[0], c.length > 2 ? Number(c[2]) : NaN]),
               durationSeconds: Number(feature.properties && feature.properties['total-time'] || 0),
               surfaceSummary,
               provider: request.provider,
@@ -3703,7 +3705,7 @@ const VeloGeocoding = (() => {
     }
 
     function ensureRouteAlternativeEnrichment(route, title) {
-      if (route.enriched) return Promise.resolve(route.enriched);
+      if (route.enriched && route.enriched.elevationAvailable) return Promise.resolve(route.enriched);
       if (!route.enrichmentPromise) {
         route.enrichmentPromise = enrichRouteData(
           route.coords,
@@ -3712,6 +3714,7 @@ const VeloGeocoding = (() => {
           {
             sourceDescription: `Itinéraire recalculé (${routingResultDescription(route)}), non garanti conforme au balisage.`,
             surfaceSummary: route.surfaceSummary,
+            track: route.track,
             directionKnown: true
           }
         ).then(enriched => {
@@ -4059,7 +4062,7 @@ const VeloGeocoding = (() => {
       return `${minutes} min`;
     }
 
-    async function fetchElevations(latLngs) {
+    async function fetchElevations(latLngs, track = null) {
       if (!latLngs.length) return null;
 
       const cumulativeDistances = [0];
@@ -4096,21 +4099,47 @@ const VeloGeocoding = (() => {
         });
       }
 
+      // BRouter fournit l'altitude de chaque point : aucun service externe n'est alors nécessaire.
+      let sampleElevations = null;
+      let source = 'BRouter (relief SRTM)';
+      if (track) {
+        const known = new Map(track.map(point => [`${point[0]},${point[1]}`, point[2]]));
+        const heights = latLngs.map(point => known.get(`${point[0]},${point[1]}`));
+        if (heights.every(Number.isFinite)) {
+          let k = 0;
+          sampleElevations = samples.map(sample => {
+            while (k < latLngs.length - 2 && cumulativeDistances[k + 1] < sample.distance) k++;
+            const next = Math.min(latLngs.length - 1, k + 1);
+            const span = cumulativeDistances[next] - cumulativeDistances[k];
+            const ratio = span > 0 ? Math.min(1, Math.max(0, (sample.distance - cumulativeDistances[k]) / span)) : 0;
+            return heights[k] + (heights[next] - heights[k]) * ratio;
+          });
+        }
+      }
+
       try {
-        const query = new URLSearchParams({
-          latitude: samples.map(point => point.lat.toFixed(5)).join(','),
-          longitude: samples.map(point => point.lng.toFixed(5)).join(',')
-        });
-        const res = await fetchWithTimeout(
-          `https://api.open-meteo.com/v1/elevation?${query.toString()}`,
-          {},
-          5000
-        );
-        if (!res.ok) return null;
-        const json = await res.json();
-        if (!Array.isArray(json.elevation) || json.elevation.length !== samples.length) return null;
-        const sampleElevations = json.elevation.map(Number);
-        if (!sampleElevations.every(Number.isFinite)) return null;
+        if (!sampleElevations) {
+          source = 'Copernicus GLO-90';
+          const query = new URLSearchParams({
+            latitude: samples.map(point => point.lat.toFixed(5)).join(','),
+            longitude: samples.map(point => point.lng.toFixed(5)).join(',')
+          });
+          // Un second essai après une courte pause : le service limite le nombre de demandes rapprochées.
+          for (let attempt = 0; attempt < 2 && !sampleElevations; attempt++) {
+            if (attempt) await new Promise(done => setTimeout(done, 2500));
+            try {
+              const res = await fetchWithTimeout(`https://api.open-meteo.com/v1/elevation?${query.toString()}`, {}, 8000);
+              if (!res.ok) continue;
+              const json = await res.json();
+              if (!Array.isArray(json.elevation) || json.elevation.length !== samples.length) continue;
+              const values = json.elevation.map(Number);
+              if (values.every(Number.isFinite)) sampleElevations = values;
+            } catch (error) {
+              console.warn('Altitudes indisponibles :', error);
+            }
+          }
+          if (!sampleElevations) return null;
+        }
 
         const smoothedElevations = sampleElevations.map((elevation, index) => {
           if (index === 0 || index === sampleElevations.length - 1) return elevation;
@@ -4118,8 +4147,11 @@ const VeloGeocoding = (() => {
           return neighborhood[1];
         });
         const sampleDplus = [0];
+        // Seuil de 2 m depuis le dernier repère, pour compter aussi les montées douces.
+        let reference = smoothedElevations[0];
         for (let i = 1; i < smoothedElevations.length; i++) {
-          const gain = smoothedElevations[i] - smoothedElevations[i - 1];
+          const gain = smoothedElevations[i] - reference;
+          if (Math.abs(gain) > 2) reference = smoothedElevations[i];
           sampleDplus.push(sampleDplus[i - 1] + (gain > 2 ? gain : 0));
         }
 
@@ -4139,6 +4171,7 @@ const VeloGeocoding = (() => {
           dplusCumulative[i] = sampleDplus[start] + (sampleDplus[end] - sampleDplus[start]) * ratio;
         }
         return {
+          source,
           elevations,
           dplusCumulative,
           dplusMeters: sampleDplus[sampleDplus.length - 1]
@@ -4408,7 +4441,7 @@ const VeloGeocoding = (() => {
     }
 
     async function enrichRouteData(coords2d, distanceMeters, title = 'Véloroute', options = {}) {
-      const elevationData = await fetchElevations(coords2d);
+      const elevationData = await fetchElevations(coords2d, options.track);
       let cumDist = 0;
       const enriched = coords2d.map((pt, idx) => {
         if (idx > 0) {
@@ -4426,6 +4459,7 @@ const VeloGeocoding = (() => {
         title, points: enriched, distanceMeters: totalDist,
         dplusMeters: elevationData ? Math.round(elevationData.dplusMeters) : null,
         elevationAvailable: Boolean(elevationData),
+        elevationSource: elevationData ? elevationData.source : null,
         durationSeconds: estimateRouteDurationSeconds(totalDist),
         sourceDescription: options.sourceDescription || 'Origine du parcours non précisée.',
         directionKnown: options.directionKnown !== false,
@@ -4575,7 +4609,7 @@ const VeloGeocoding = (() => {
         ? `+${Math.round(routeObj.dplusMeters)} m`
         : 'Indisponible';
       document.getElementById('stat-dplus').title = routeObj.elevationAvailable
-        ? `Estimé à partir du modèle Copernicus GLO-90${routeObj.directionKnown ? '' : ' ; dépend du sens du parcours'}`
+        ? `Estimé à partir de : ${routeObj.elevationSource || 'Copernicus GLO-90'}${routeObj.directionKnown ? '' : ' ; dépend du sens du parcours'}`
         : 'Données altimétriques indisponibles pour ce parcours';
       routeObj.durationSeconds = estimateRouteDurationSeconds(routeObj.distanceMeters);
       document.getElementById('stat-duration-label').textContent = `Durée à ${getAverageSpeedKmh()} km/h`;
@@ -4978,6 +5012,7 @@ const VeloGeocoding = (() => {
         directionKnown: true,
         surfaceAnalysisEligible: Boolean(routed),
         surfaceSummary: routed ? routed.surfaceSummary : null,
+        track: routed ? routed.track : null,
         sourceDescription: routed
           ? `Itinéraire recalculé (${routingResultDescription(routed)}) entre des étapes approximatives du catalogue ; il peut différer du balisage.`
           : 'Schéma direct provisoire entre des étapes approximatives du catalogue ; ce n’est pas un itinéraire routé.'
