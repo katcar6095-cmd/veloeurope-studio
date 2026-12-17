@@ -626,6 +626,26 @@
     .ride-dim { position: fixed; inset: 0; z-index: 5000; background: #000; opacity: 0; pointer-events: none; }
     .ride-light { display: flex; align-items: center; gap: 10px; font-size: 12px; margin-bottom: 6px; }
     .ride-light input { flex: 1; min-height: 44px; accent-color: #34d399; }
+
+    .avoid-tools { position: absolute; z-index: 1200; right: 10px; bottom: 150px; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+    .avoid-tools button { min-height: 44px; padding: 0 14px; border: 1px solid #fecaca; border-radius: 22px; background: #fff; color: #b91c1c; font-weight: 700; box-shadow: 0 4px 12px rgba(15,23,42,.25); }
+    .avoid-tools button.armed { background: #b91c1c; color: #fff; }
+    .avoid-tools button[hidden], .riding .avoid-tools { display: none; }
+    .avoid-row { display: flex; gap: 6px; }
+    .avoid-tools .avoid-info { width: 44px; padding: 0; color: #334155; border-color: #cbd5e1; }
+    .avoid-help { width: min(360px, calc(100vw - 32px)); border: 0; border-radius: 16px; padding: 18px; color: #0f172a; box-shadow: 0 16px 40px rgba(15,23,42,.35); }
+    .avoid-help::backdrop { background: rgba(15,23,42,.45); }
+    .avoid-help h3 { margin: 0 0 8px; font-size: 17px; }
+    .avoid-help ol { margin: 0 0 10px; padding-left: 20px; font-size: 14px; line-height: 1.5; }
+    .avoid-help p { margin: 0 0 12px; font-size: 12px; color: #64748b; }
+    .avoid-help button { width: 100%; min-height: 44px; border: 0; border-radius: 10px; background: #059669; color: #fff; font-weight: 700; }
+
+    .avoid-tools .view3d-open { color: #065f46; border-color: #a7f3d0; }
+    .view3d { position: fixed; inset: 0; z-index: 4500; background: #0f172a; }
+    .view3d-map { width: 100%; height: 100%; }
+    .view3d-bar { position: absolute; z-index: 2; top: 10px; left: 10px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; max-width: calc(100% - 70px); }
+    .view3d-bar button { min-height: 44px; padding: 0 16px; border: 0; border-radius: 22px; background: #fff; color: #0f172a; font-weight: 700; box-shadow: 0 4px 12px rgba(0,0,0,.3); }
+    .view3d-bar span { padding: 6px 12px; border-radius: 12px; background: rgba(15,23,42,.8); color: #fff; font-size: 12px; }
   </style>
 </head>
 <body>
@@ -907,7 +927,7 @@
           <button type="button" data-poi="water" class="poi-btn btn btn-outline" aria-pressed="false" style="padding:4px 9px;font-size:11px;">Eau potable</button>
           <button type="button" data-poi="restaurant" class="poi-btn btn btn-outline" aria-pressed="false" style="padding:4px 9px;font-size:11px;">Restaurants</button>
           <button type="button" data-poi="camping" class="poi-btn btn btn-outline" aria-pressed="false" style="padding:4px 9px;font-size:11px;">Campings</button>
-          <button type="button" data-poi="lodging" class="poi-btn btn btn-outline" aria-pressed="false" style="padding:4px 9px;font-size:11px;">Accueil Vélo / Hôtels</button>
+          <button type="button" data-poi="lodging" class="poi-btn btn btn-outline" aria-pressed="false" style="padding:4px 9px;font-size:11px;">Hébergements</button>
           <button type="button" data-poi="repair" class="poi-btn btn btn-outline" aria-pressed="false" style="padding:4px 9px;font-size:11px;">Réparation</button>
           <button type="button" data-poi="station" class="poi-btn btn btn-outline" aria-pressed="false" style="padding:4px 9px;font-size:11px;">Gares</button>
         </div>
@@ -948,7 +968,7 @@
         </div>
         <div id="visible-veloroutes-list" style="display:flex;flex-direction:column;gap:5px;max-height:165px;overflow-y:auto;font-size:12px;"></div>
       </div>
-      <div id="app-version" style="text-align:right;font-size:10px;color:#94a3b8;">Mise à jour : 17/12/2026 à 06:44</div>
+      <div id="app-version" style="text-align:right;font-size:10px;color:#94a3b8;">Mise à jour : 17/12/2026 à 12:08</div>
     </aside>
 
     <main id="map-container">
@@ -3768,6 +3788,9 @@ const VeloGeocoding = (() => {
       return entry.promise;
     }
 
+    const AVOID_RADIUS_METERS = 80;
+    const avoidedSpots = [];
+
     async function fetchOsrmRouteUncached(coordsLatLng, profile = 'bike', alternativeIndex = 0, includeFallback = true, profileOverride = null, automaticLoop = false, requiredStops = []) {
       if (!Array.isArray(coordsLatLng) || coordsLatLng.length < 2) return null;
       const coordStr = coordsLatLng.map(p => `${p[1].toFixed(6)},${p[0].toFixed(6)}`).join(';');
@@ -3826,6 +3849,12 @@ const VeloGeocoding = (() => {
         }
       }
       for (const request of requests) {
+        if (avoidedSpots.length) {
+          // Seul BRouter sait contourner un passage : le moteur de secours est écarté.
+          if (request.provider !== 'brouter') continue;
+          request.url += '&nogos=' + encodeURIComponent(avoidedSpots
+            .map(([lat, lng]) => `${lng.toFixed(6)},${lat.toFixed(6)},${AVOID_RADIUS_METERS}`).join('|'));
+        }
         try {
           const res = await fetchWithTimeout(request.url, {}, request.provider === 'brouter' ? 18000 : 6500);
           if (!res.ok) {
@@ -3899,7 +3928,8 @@ const VeloGeocoding = (() => {
         profileOverride,
         automaticLoop,
         practice: state.practice,
-        requiredStops
+        requiredStops,
+        avoidedSpots
       });
       if (ROUTE_REQUEST_CACHE.has(key)) return ROUTE_REQUEST_CACHE.get(key);
       const promise = fetchOsrmRouteUncached(
@@ -5548,7 +5578,7 @@ const VeloGeocoding = (() => {
       const scrubber = document.getElementById('dplus-scrubber');
       scrubber.value = 0;
       handleScrubAtRatio(0);
-      if (state.activePoiCategory) loadPoiCategory(state.activePoiCategory);
+      if (state.activePoiCategory) schedulePoiRefresh();
     }
 
     function handleScrubAtRatio(ratio) {
@@ -7147,7 +7177,14 @@ const VeloGeocoding = (() => {
       });
     }
 
-    function buildLoopWaypoints(start, targetKm, dirKey, stops = []) {
+    function buildLoopWaypoints(start, targetKm, direction, stops = []) {
+      const all = buildAllLoopWaypoints(start, targetKm, direction, stops);
+      return all.filter((point, i) => i === 0 || i === all.length - 1 ||
+        stops.some(stop => stop.lat === point[0] && stop.lng === point[1]) ||
+        !avoidedSpots.some(spot => haversineMeters(spot, point) < 700));
+    }
+
+    function buildAllLoopWaypoints(start, targetKm, dirKey, stops = []) {
       const dirCfg = LOOP_DIRECTIONS[dirKey] || LOOP_DIRECTIONS.N;
       const baseBearing = dirCfg.bearing;
       const spread = dirCfg.delta;
@@ -7183,7 +7220,8 @@ const VeloGeocoding = (() => {
       const fixed = new Set([coords[0], ...stops.map(stop => [stop.lat, stop.lng])].map(p => `${p[0]},${p[1]}`));
       const movable = coords.filter(p => !fixed.has(`${p[0]},${p[1]}`));
       if (!movable.length) return null;
-      const paved = practice === 'road' ? '["surface"!~"gravel|unpaved|ground|dirt|grass|sand|compacted"]' : '';
+      // Cyclo et VTC : seuls les chemins dont le revêtement dur est renseigné sont retenus.
+      const paved = practice === 'gravel' ? '' : '["surface"~"^(asphalt|paved|concrete)"]';
       const filters = [`["highway"="cycleway"]${paved}`, `["highway"~"^(path|track)$"]["bicycle"="designated"]${paved}`];
       if (practice === 'gravel') filters.push('["highway"~"^(path|track)$"]["bicycle"="yes"]');
       const selectors = movable.map(([lat, lng]) => filters.map(filter =>
@@ -7473,7 +7511,7 @@ const VeloGeocoding = (() => {
       water: { label: 'Eau potable', query: around => `nwr["amenity"="drinking_water"](${around});nwr["drinking_water"="yes"](${around});` },
       restaurant: { label: 'Restaurants', query: around => `nwr["amenity"~"restaurant|cafe|fast_food|bakery"](${around});` },
       camping: { label: 'Campings', query: around => `nwr["tourism"="camp_site"](${around});` },
-      lodging: { label: 'Accueil Vélo / Hôtels', query: around => `nwr["tourism"~"hotel|guest_house|chalet|hostel"](${around});` },
+      lodging: { label: 'Hébergements', query: around => `nwr["tourism"~"hotel|guest_house|chalet|hostel"](${around});` },
       repair: { label: 'Réparation', query: around => `nwr["shop"="bicycle"](${around});nwr["amenity"="bicycle_repair_station"](${around});` },
       station: { label: 'Gares', query: around => `nwr["railway"="station"](${around});` }
     };
@@ -7481,7 +7519,22 @@ const VeloGeocoding = (() => {
     let poiRequestId = 0;
     let poiRequestController = null;
 
+    let routeBusy = 0;
+    let poiRefreshTimer = null;
+    function schedulePoiRefresh() {
+      cancelPoiRequest();
+      poiLayerGroup.clearLayers();
+      document.getElementById('poi-list').replaceChildren();
+      document.getElementById('poi-status').textContent = 'Parcours en cours de mise à jour : la recherche suivra.';
+      const waiting = () => {
+        if (routeBusy) poiRefreshTimer = setTimeout(waiting, 500);
+        else if (state.activePoiCategory) loadPoiCategory(state.activePoiCategory);
+      };
+      poiRefreshTimer = setTimeout(waiting, 1500);
+    }
+
     function cancelPoiRequest() {
+      clearTimeout(poiRefreshTimer);
       poiRequestId++;
       if (poiRequestController) poiRequestController.abort();
       poiRequestController = null;
@@ -7508,6 +7561,24 @@ const VeloGeocoding = (() => {
         if (existing && position && existing.alongMeters > position.alongMeters) return index;
       }
       return end;
+    }
+
+    async function searchPoisAlongRoute(cfg, searchPoints, signal, onProgress) {
+      const chunks = [];
+      for (let i = 0; i < searchPoints.length - 1; i += 40) chunks.push(searchPoints.slice(i, i + 41));
+      const limit = Math.max(40, Math.ceil(POI_ROUTE_MAX_RESULTS / chunks.length));
+      const found = new Map();
+      let failed = 0, error = null, truncated = false;
+      for (let i = 0; i < chunks.length && !signal.aborted; i++) {
+        onProgress(i + 1, chunks.length);
+        const around = `around:${POI_ROUTE_BUFFER_METERS},${chunks[i].map(p => `${p.lat},${p.lng}`).join(',')}`;
+        const result = await queryOverpassWithStatus(
+          `[out:json][timeout:12];(${cfg.query(around)});out center ${limit};`, null, 14000, signal);
+        if (!result.elements) { failed++; error = result.error; continue; }
+        if (result.elements.length >= limit) truncated = true;
+        result.elements.forEach(el => found.set(`${el.type}/${el.id ?? `${el.lat},${el.lon}`}`, el));
+      }
+      return { elements: failed === chunks.length ? null : [...found.values()], error, failed, truncated };
     }
 
     async function loadPoiCategory(catKey) {
@@ -7539,7 +7610,9 @@ const VeloGeocoding = (() => {
         ? `à moins de ${POI_ROUTE_BUFFER_METERS} m du parcours`
         : `dans un rayon de ${state.radiusKm} km autour du centre de la carte`;
       statusEl.textContent = `Recherche : ${cfg.label} ${scope}...`;
-      const result = await queryOverpassWithStatus(
+      const result = routeMetrics ? await searchPoisAlongRoute(cfg, routeMetrics.searchPoints, controller.signal, (part, total) => {
+        if (requestId === poiRequestId) statusEl.textContent = `Recherche : ${cfg.label} ${scope} (tronçon ${part}/${total})...`;
+      }) : await queryOverpassWithStatus(
         `[out:json][timeout:12];(${cfg.query(around)});out center ${maxResults};`,
         attempt => {
           if (requestId === poiRequestId) {
@@ -7550,7 +7623,8 @@ const VeloGeocoding = (() => {
       );
       if (requestId !== poiRequestId) return;
       poiRequestController = null;
-      if (result.error) {
+      // Un tronçon manquant n'efface pas les lieux trouvés sur les autres.
+      if (result.error && !(result.elements && result.elements.length)) {
         statusEl.textContent = `Recherche indisponible : ${result.error}`;
         return;
       }
@@ -7559,6 +7633,10 @@ const VeloGeocoding = (() => {
         return;
       }
       const elems = result.elements;
+      if (!elems.length && result.failed) {
+        statusEl.textContent = `Aucun résultat pour l’instant : ${result.failed} tronçon(s) non chargé(s).`;
+        return;
+      }
       if (!elems.length) {
         statusEl.textContent = routeMetrics
           ? `Aucun résultat « ${cfg.label} » à moins de ${POI_ROUTE_BUFFER_METERS} m du parcours.`
@@ -7587,8 +7665,12 @@ const VeloGeocoding = (() => {
       if (routeMetrics) {
         poiResults.sort((a, b) => a.routePosition.alongMeters - b.routePosition.alongMeters);
       }
-      const visibleResults = poiResults.slice(0, routeMetrics ? POI_ROUTE_MAX_RESULTS : 20);
-      const limitMessage = elems.length >= maxResults || poiResults.length > visibleResults.length
+      // Trop de lieux le long du parcours : on les répartit du départ à l'arrivée.
+      const visibleResults = !routeMetrics ? poiResults.slice(0, 20)
+        : poiResults.length <= POI_ROUTE_MAX_RESULTS ? poiResults
+        : Array.from({ length: POI_ROUTE_MAX_RESULTS }, (_, i) => poiResults[Math.floor(i * poiResults.length / POI_ROUTE_MAX_RESULTS)]);
+      const missingMessage = result.failed ? ` ${result.failed} tronçon(s) non chargé(s).` : '';
+      const limitMessage = (routeMetrics ? result.truncated : elems.length >= maxResults) || poiResults.length > visibleResults.length
         ? ' Liste limitée : d’autres lieux peuvent exister.'
         : '';
       const invalidMessage = invalidLocations ? ` ${invalidLocations} lieu(x) sans coordonnées valides ignoré(s).` : '';
@@ -7619,6 +7701,13 @@ const VeloGeocoding = (() => {
         popupCategory.textContent = routePosition ? `${cfg.label} · ${routeDetail}` : cfg.label;
         popupCategory.style.cssText = 'font-size:11px;color:#475569;';
         popup.append(popupName, popupCategory);
+        const bikeFriendly = Object.entries(el.tags || {}).some(([key, value]) =>
+          value !== 'no' && /accueil[ _-]?v[ée]lo|bicycle_friendly|cyclist/i.test(`${key}=${value}`));
+        if (bikeFriendly) {
+          const badge = document.createElement('div');
+          badge.textContent = '🚲 Accueil des cyclistes signalé';
+          popup.append(badge);
+        }
         marker.bindPopup(popup);
         if (routeDetail) {
           const tooltip = document.createElement('span');
@@ -7642,6 +7731,12 @@ const VeloGeocoding = (() => {
           marker.openPopup();
         });
         itemInfo.appendChild(itemName);
+        if (bikeFriendly) {
+          const note = document.createElement('span');
+          note.className = 'muted-xs';
+          note.textContent = '🚲 Accueil des cyclistes signalé';
+          itemInfo.appendChild(note);
+        }
         if (routeDetail) {
           const itemRouteDetail = document.createElement('span');
           itemRouteDetail.className = 'muted-xs';
@@ -7682,7 +7777,7 @@ const VeloGeocoding = (() => {
       const summary = routeMetrics
         ? `${poiLocations.length} résultat(s) à moins de ${POI_ROUTE_BUFFER_METERS} m du parcours, triés depuis le départ.`
         : `${poiLocations.length} résultat(s) — rayon ${state.radiusKm} km autour du centre de la carte.`;
-      statusEl.textContent = `${summary}${limitMessage}${invalidMessage}`;
+      statusEl.textContent = `${summary}${limitMessage}${missingMessage}${invalidMessage}`;
       if (!routeMetrics) {
         const bounds = L.latLngBounds(poiLocations);
         if (poiLocations.length === 1) {
@@ -8114,23 +8209,26 @@ const VeloGeocoding = (() => {
       [/ ?Failed to fetch\.?/g, '']
     ];
     const friendlyText = text => FRIENDLY_MESSAGES.reduce((result, [pattern, plain]) => result.replace(pattern, plain), text);
-    ['status-banner-text', 'nearby-search-status', 'surface-status', 'circuits-status', 'greenways-overlay-status', 'live-scan-status'].forEach(id => {
+    ['status-banner-text', 'poi-status', 'nearby-search-status', 'surface-status', 'circuits-status', 'greenways-overlay-status', 'live-scan-status'].forEach(id => {
       const element = document.getElementById(id);
       if (!element) return;
       let retry = null;
-      if (id === 'nearby-search-status') {
+      if (id === 'nearby-search-status' || id === 'poi-status') {
         retry = document.createElement('button');
         retry.type = 'button';
         retry.className = 'btn btn-outline retry-btn hidden';
         retry.textContent = 'Réessayer';
-        retry.addEventListener('click', () => document.getElementById('btn-refresh-ways').click());
+        retry.addEventListener('click', () => {
+          if (id !== 'poi-status') document.getElementById('btn-refresh-ways').click();
+          else if (state.activePoiCategory) loadPoiCategory(state.activePoiCategory);
+        });
         element.after(retry);
       }
       const tidy = () => {
         const text = element.textContent;
         const plain = friendlyText(text);
         if (plain !== text) element.textContent = plain;
-        if (retry) retry.classList.toggle('hidden', !/service de cartes (est|met|a envoyé)|Impossible de joindre/.test(plain));
+        if (retry) retry.classList.toggle('hidden', !/service de cartes (est|met|a envoyé)|Impossible de joindre|non chargé/.test(plain));
       };
       new MutationObserver(tidy).observe(element, { childList: true, characterData: true, subtree: true });
       tidy();
@@ -8290,6 +8388,190 @@ const VeloGeocoding = (() => {
       document.getElementById('map').addEventListener('click', event => {
         if (ride && !event.target.closest('.leaflet-control')) event.stopPropagation();
       }, true);
+    })();
+
+    // « Éviter un passage » : toucher le chemin impraticable, le parcours est recalculé sans lui.
+    (function setupAvoidTool() {
+      document.getElementById('map-container').insertAdjacentHTML('beforeend', `
+        <div class="avoid-tools">
+          <div class="avoid-row">
+            <button type="button" class="avoid-info" data-avoid="info" aria-label="Comment éviter un passage ?" hidden>?</button>
+            <button type="button" data-avoid="add" hidden>🚫 Éviter un passage</button>
+          </div>
+          <button type="button" data-avoid="clear" hidden></button>
+        </div>`);
+      const tools = document.querySelector('.avoid-tools');
+      const addBtn = tools.querySelector('[data-avoid="add"]');
+      const clearBtn = tools.querySelector('[data-avoid="clear"]');
+      const circles = L.layerGroup().addTo(map);
+      let armed = false;
+      const infoBtn = tools.querySelector('[data-avoid="info"]');
+      document.body.insertAdjacentHTML('beforeend', `
+        <dialog class="avoid-help" aria-labelledby="avoid-help-title">
+          <h3 id="avoid-help-title">🚫 Éviter un passage</h3>
+          <ol>
+            <li>Appuyez sur le bouton « Éviter un passage ».</li>
+            <li>Touchez sur la carte la portion impraticable.</li>
+            <li>Le parcours est recalculé en la contournant.</li>
+          </ol>
+          <p>Si le nouveau tracé reprend un autre bout du même chemin, recommencez. « Annuler les évitements » remet tout à zéro. Vos évitements sont oubliés au rechargement de l’appli.</p>
+          <form method="dialog"><button>J’ai compris</button></form>
+        </dialog>`);
+      const help = document.querySelector('.avoid-help');
+      infoBtn.addEventListener('click', () => help.showModal());
+      const arm = value => {
+        armed = value;
+        addBtn.classList.toggle('armed', value);
+        addBtn.textContent = value ? 'Touchez le passage (ou annuler)' : '🚫 Éviter un passage';
+      };
+      function refresh() {
+        addBtn.hidden = !(state.activeRouteData && (state.planMode === 'abc' || state.planMode === 'loop'));
+        infoBtn.hidden = addBtn.hidden;
+        clearBtn.hidden = !avoidedSpots.length;
+        clearBtn.textContent = `Annuler les évitements (${avoidedSpots.length})`;
+        if (addBtn.hidden && armed) arm(false);
+      }
+      setInterval(refresh, 800);
+      const recompute = () => {
+        refresh();
+        setStatus('Recalcul du parcours...');
+        recomputeCurrentMode();
+      };
+      addBtn.addEventListener('click', () => {
+        arm(!armed);
+        if (!armed) return;
+        closeMobilePanel();
+        // L'explication s'affiche d'elle-même à la première utilisation.
+        let seen = false;
+        try {
+          seen = localStorage.getItem('avoid-help-seen') === '1';
+          localStorage.setItem('avoid-help-seen', '1');
+        } catch (_) {}
+        if (!seen) help.showModal();
+      });
+      clearBtn.addEventListener('click', () => {
+        avoidedSpots.length = 0;
+        circles.clearLayers();
+        recompute();
+      });
+      document.getElementById('map').addEventListener('click', event => {
+        if (!armed || event.target.closest('.leaflet-control')) return;
+        event.stopPropagation();
+        const spot = map.mouseEventToLatLng(event);
+        arm(false);
+        avoidedSpots.push([spot.lat, spot.lng]);
+        L.circle(spot, { radius: AVOID_RADIUS_METERS, color: '#b91c1c', weight: 3, interactive: false }).addTo(circles);
+        recompute();
+      }, true);
+    })();
+
+    // Signale qu'un parcours est en cours de calcul (pour attendre avant de chercher les services).
+    const whileBusy = compute => async (...args) => {
+      routeBusy++;
+      try { return await compute(...args); } finally { routeBusy--; }
+    };
+    computeLoopFromA = whileBusy(computeLoopFromA);
+    computeWaypointsRoute = whileBusy(computeWaypointsRoute);
+
+    // Vue 3D du parcours : MapLibre n'est téléchargé qu'à la première ouverture.
+    (function setup3dView() {
+      const LIB = 'https://unpkg.com/maplibre-gl@5.24.0/dist/maplibre-gl';
+      let loading = null;
+      function loadLibrary() {
+        if (window.maplibregl) return Promise.resolve();
+        if (loading) return loading;
+        loading = new Promise((resolve, reject) => {
+          const css = document.createElement('link');
+          css.rel = 'stylesheet';
+          css.href = `${LIB}.css`;
+          const script = document.createElement('script');
+          script.src = `${LIB}.js`;
+          script.onload = resolve;
+          script.onerror = () => { loading = null; script.remove(); reject(new Error('MapLibre')); };
+          document.head.append(css, script);
+        });
+        return loading;
+      }
+
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'view3d-open';
+      button.textContent = '🏔️ Vue 3D';
+      button.hidden = true;
+      document.querySelector('.avoid-tools').prepend(button);
+      setInterval(() => {
+        button.hidden = !(state.activeRouteData && state.activeRouteData.points.length > 1);
+      }, 800);
+
+      function open() {
+        const route = state.activeRouteData;
+        if (!route) return;
+        closeMobilePanel();
+        const view = document.createElement('div');
+        view.className = 'view3d';
+        view.setAttribute('role', 'dialog');
+        view.setAttribute('aria-label', 'Parcours en 3D');
+        view.innerHTML = `<div class="view3d-map"></div>
+          <div class="view3d-bar"><button type="button">← Retour à la carte</button><span role="status">Chargement de la 3D…</span></div>`;
+        document.body.appendChild(view);
+        const status = view.querySelector('span');
+        let map3d = null;
+        let closed = false;
+        const close = () => {
+          closed = true;
+          document.removeEventListener('keydown', onKey);
+          if (map3d) map3d.remove();
+          view.remove();
+        };
+        const onKey = event => { if (event.key === 'Escape') close(); };
+        document.addEventListener('keydown', onKey);
+        view.querySelector('button').addEventListener('click', close);
+
+        loadLibrary().then(() => {
+          if (closed) return;
+          const line = points => points.map(p => [p[1], p[0]]);
+          const coords = route.points.map(p => [p.lng, p.lat]);
+          const runs = route.surfaceSummary && route.surfaceSummary.runs;
+          const features = (runs && runs.length ? runs : [{ category: null, coords: route.points.map(p => [p.lat, p.lng]) }])
+            .map(run => ({
+              type: 'Feature',
+              properties: { color: run.category ? SURFACE_COLORS[run.category] : '#ea580c' },
+              geometry: { type: 'LineString', coordinates: line(run.coords) }
+            }));
+          const bounds = coords.reduce((box, c) => box.extend(c), new maplibregl.LngLatBounds(coords[0], coords[0]));
+          map3d = new maplibregl.Map({
+            container: view.querySelector('.view3d-map'),
+            bounds,
+            fitBoundsOptions: { padding: 50 },
+            maxPitch: 75,
+            style: {
+              version: 8,
+              sources: {
+                imagery: { type: 'raster', tiles: [ESRI_IMAGERY_URL], tileSize: 256, maxzoom: 18, attribution: '© Esri World Imagery' },
+                relief: { type: 'raster-dem', tiles: ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'], encoding: 'terrarium', tileSize: 256, maxzoom: 13, attribution: '<a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noopener noreferrer">Relief : Tilezen Joerd</a>' },
+                route: { type: 'geojson', data: { type: 'FeatureCollection', features } }
+              },
+              layers: [
+                { id: 'imagery', type: 'raster', source: 'imagery' },
+                { id: 'casing', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#ffffff', 'line-width': 8 } },
+                { id: 'route', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ['get', 'color'], 'line-width': 5 } }
+              ],
+              terrain: { source: 'relief', exaggeration: 1.4 }
+            }
+          });
+          map3d.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right');
+          new maplibregl.Marker({ color: '#059669' }).setLngLat(coords[0]).addTo(map3d);
+          new maplibregl.Marker({ color: '#b91c1c' }).setLngLat(coords[coords.length - 1]).addTo(map3d);
+          map3d.once('load', () => {
+            status.textContent = 'Deux doigts (ou clic droit) pour incliner et tourner';
+            map3d.easeTo({ pitch: 60, duration: 1200 });
+          });
+        }).catch(error => {
+          console.warn(error);
+          if (!closed) status.textContent = 'La 3D ne peut pas s’afficher (connexion ou appareil non compatible).';
+        });
+      }
+      button.addEventListener('click', open);
     })();
 
     const refInputEl = document.getElementById('ref-search-input');
