@@ -968,7 +968,7 @@
         </div>
         <div id="visible-veloroutes-list" style="display:flex;flex-direction:column;gap:5px;max-height:165px;overflow-y:auto;font-size:12px;"></div>
       </div>
-      <div id="app-version" style="text-align:right;font-size:10px;color:#94a3b8;">Mise à jour : 17/12/2026 à 12:08</div>
+      <div id="app-version" style="text-align:right;font-size:10px;color:#94a3b8;">Mise à jour : 17/12/2026 à 12:21</div>
     </aside>
 
     <main id="map-container">
@@ -4906,7 +4906,111 @@ const VeloGeocoding = (() => {
       }
     }
 
-    async function selectRouteAlternative(index) {
+    // Longs parcours : BRouter ne répond pas en une seule demande, on le calcule par tronçons
+  const LONG_STEP_METERS = 50000;
+  let longUpgradeRunning = false;
+
+  function cutLongRoute(coords, stops) {
+    const meters = (a, b) => L.latLng(a[0], a[1]).distanceTo(L.latLng(b[0], b[1]));
+    const along = [0];
+    for (let i = 1; i < coords.length; i++) along.push(along[i - 1] + meters(coords[i - 1], coords[i]));
+    const total = along[along.length - 1];
+    // Les étapes choisies restent des points de coupe, dans l'ordre du parcours
+    const cuts = [0];
+    let from = 0;
+    (stops || []).slice(1, -1).forEach(stop => {
+      let best = from, bestD = Infinity;
+      for (let i = from; i < coords.length; i++) {
+        const d = meters(coords[i], [stop.lat, stop.lng]);
+        if (d < bestD) { bestD = d; best = i; }
+      }
+      if (bestD < 3000) { cuts.push(best); from = best; }
+    });
+    cuts.push(coords.length - 1);
+    const indexes = [0];
+    for (let c = 1; c < cuts.length; c++) {
+      const start = along[cuts[c - 1]], length = along[cuts[c]] - start;
+      const parts = Math.max(1, Math.ceil(length / LONG_STEP_METERS));
+      let i = cuts[c - 1];
+      for (let p = 1; p < parts; p++) {
+        while (along[i] < start + length * p / parts) i++;
+        indexes.push(i);
+      }
+      indexes.push(cuts[c]);
+    }
+    const unique = indexes.filter((v, i) => !i || v > indexes[i - 1]);
+    return { total, pieces: unique.slice(1).map((end, i) => ({ guide: coords.slice(unique[i], end + 1), meters: along[end] - along[unique[i]] })) };
+  }
+
+  async function upgradeLongRoute(index) {
+    const route = routeAlternatives[index];
+    if (longUpgradeRunning || routeBusy > 0 || !route || route.upgradeTried || route.provider !== 'osrm-bike-fallback'
+        || index !== selectedRouteAlternativeIndex
+        || route.markedRouteMeters || route.coords.length < 3) return;
+    const { total, pieces } = cutLongRoute(route.coords, state.planMode === 'abc' ? state.waypoints : []);
+    if (total <= LONG_STEP_METERS) return;
+    longUpgradeRunning = true;
+    route.upgradeTried = true;
+        const merged = { coords: [], track: [], distanceMeters: 0, durationSeconds: 0 };
+    const summary = { totalMeters: 0, meters: { cycleway: 0, road: 0, gravel: 0, unknown: 0 }, runs: [], cyclingMeters: 0 };
+    let failed = 0, sample = null, fullTrack = true;
+    try {
+      for (let k = 0; k < pieces.length; k++) {
+        if (routeAlternatives[index] !== route) return;
+        setStatus(`Long parcours : revêtements, tronçon ${k + 1}/${pieces.length}…`);
+        const guide = pieces[k].guide;
+        const ends = [guide[0], guide[guide.length - 1]].map(p => ({ lat: p[0], lng: p[1] }));
+        let part = null;
+        for (let attempt = 0; attempt < 2 && !part; attempt++) {
+          try {
+            const result = await fetchOsrmRoute(ends, 'bike', 0, false);
+            if (result && result.provider === 'brouter') part = result;
+          } catch (error) { console.warn('Tronçon BRouter indisponible', error); }
+        }
+        if (part) sample = part;
+        else {
+          failed++;
+          if (failed > pieces.length / 2) break;
+        }
+        const coords = part ? part.coords : guide;
+        merged.coords.push(...coords.slice(merged.coords.length ? 1 : 0));
+        if (part && part.track && part.track.length) merged.track.push(...part.track);
+        else fullTrack = false;
+        const length = part ? part.distanceMeters : pieces[k].meters;
+        merged.distanceMeters += length;
+        merged.durationSeconds += part ? part.durationSeconds : length / 4.5;
+        const surface = part && part.surfaceSummary;
+        if (surface) {
+          Object.keys(summary.meters).forEach(key => { summary.meters[key] += surface.meters[key] || 0; });
+          summary.totalMeters += surface.totalMeters;
+          summary.cyclingMeters += surface.cyclingMeters || 0;
+          summary.runs.push(...(surface.runs || []));
+        } else {
+          summary.meters.unknown += length;
+          summary.totalMeters += length;
+          summary.runs.push({ category: 'unknown', coords });
+        }
+      }
+      if (routeAlternatives[index] !== route) return;
+      if (!sample || failed > pieces.length / 2) {
+        setStatus('Revêtements indisponibles : le serveur BRouter ne répond pas. Réessayez plus tard.');
+        route.upgradeTried = false;
+        return;
+      }
+      summary.message = failed ? `${failed} tronçon(s) sans information de revêtement.` : sample.surfaceSummary?.message;
+      routeAlternatives[index] = { ...route, ...merged, track: fullTrack ? merged.track : undefined,
+        surfaceSummary: summary, provider: 'brouter', routingProfile: sample.routingProfile,
+        customPractice: sample.customPractice, enriched: undefined, enrichmentPromise: null };
+      const selected = index === selectedRouteAlternativeIndex && state.activeRouteData;
+      renderRouteAlternativeOptions();
+      if (selected) await selectRouteAlternative(index);
+      setStatus(failed ? `Parcours recalculé ; ${failed} tronçon(s) restent en gris.` : 'Parcours recalculé par tronçons : revêtements affichés.');
+    } finally {
+      longUpgradeRunning = false;
+    }
+  }
+
+  async function selectRouteAlternative(index) {
       const route = routeAlternatives[index];
       if (!route) return;
       routeSheetRequestId++;
@@ -4914,6 +5018,7 @@ const VeloGeocoding = (() => {
       selectedRouteAlternativeIndex = index;
       renderRouteAlternativeOptions();
       drawRouteAlternatives();
+      setTimeout(() => upgradeLongRoute(index), 0);
       setStatus(`Chargement de l’option ${index + 1}...`);
 
       let immediateCumulativeMeters = 0;
@@ -5488,6 +5593,11 @@ const VeloGeocoding = (() => {
       if (!routeObj.surfaceAnalysisEligible) {
         routeObj.surfaceSummary = unknown('Tracé provisoire : revêtement non évalué, car il ne suit pas nécessairement les voies.');
         renderSurfaceSummary(routeObj.surfaceSummary);
+        return;
+      }
+      // Au-delà de la limite, on garde les revêtements déjà fournis par BRouter
+      if (totalMeters > SurfaceAnalysis.MAX_DISTANCE_METERS && previousKnown) {
+        renderSurfaceSummary(previousSummary);
         return;
       }
       if (totalMeters <= 0 || totalMeters > SurfaceAnalysis.MAX_DISTANCE_METERS) {
@@ -8468,7 +8578,10 @@ const VeloGeocoding = (() => {
     // Signale qu'un parcours est en cours de calcul (pour attendre avant de chercher les services).
     const whileBusy = compute => async (...args) => {
       routeBusy++;
-      try { return await compute(...args); } finally { routeBusy--; }
+      try { return await compute(...args); } finally {
+        routeBusy--;
+        upgradeLongRoute(selectedRouteAlternativeIndex);
+      }
     };
     computeLoopFromA = whileBusy(computeLoopFromA);
     computeWaypointsRoute = whileBusy(computeWaypointsRoute);
