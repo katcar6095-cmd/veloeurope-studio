@@ -969,7 +969,7 @@
         </div>
         <div id="visible-veloroutes-list" style="display:flex;flex-direction:column;gap:5px;max-height:165px;overflow-y:auto;font-size:12px;"></div>
       </div>
-      <div id="app-version" style="text-align:right;font-size:10px;color:#94a3b8;">Mise à jour : 19/12/2026 à 07:06</div>
+      <div id="app-version" style="text-align:right;font-size:10px;color:#94a3b8;">Mise à jour : 19/12/2026 à 07:16</div>
     </aside>
 
     <main id="map-container">
@@ -3782,21 +3782,37 @@ const VeloGeocoding = (() => {
     const CUSTOM_PROFILES = new Map();
     let customProfileIssue = '';
     const CUSTOM_PROFILE_STATE = {};
+    // Le serveur public peut connaître moins d'étiquettes OpenStreetMap que ma version des règles :
+    // pour chaque étiquette inconnue signalée, on la retire des règles et on renvoie (10 fois au plus).
+    function withoutLookup(profile, name) {
+      const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      return profile
+        .replace(new RegExp(`${escaped}=(?=[\\s)]|$)`, 'g'), 'true')
+        .replace(new RegExp(`${escaped}=[^\\s)]+`, 'g'), 'false');
+    }
+    async function uploadProfile(source) {
+      let profile = source.trim() + '\n';
+      const removed = [];
+      for (let attempt = 0; attempt < 10; attempt++) {
+        const res = await fetchWithTimeout('https://brouter.de/brouter/profile', { method: 'POST', body: profile }, 8000);
+        if (!res.ok) { customProfileIssue = `réponse HTTP ${res.status}`; return null; }
+        const data = await res.json();
+        if (data && !data.error && data.profileid) { if (removed.length) console.info('Étiquettes inconnues du serveur ignorées :', removed); return data.profileid; }
+        const message = data && data.error ? String(data.error) : 'réponse sans identifiant de profil';
+        const unknown = /unknown lookup name:\s*([^\s)]+)/.exec(message);
+        if (!unknown || removed.includes(unknown[1])) { customProfileIssue = message.slice(0, 160); return null; }
+        removed.push(unknown[1]);
+        profile = withoutLookup(profile, unknown[1]);
+      }
+      customProfileIssue = 'trop d’étiquettes inconnues du serveur';
+      return null;
+    }
     function customProfileId(practice) {
       const known = CUSTOM_PROFILES.get(practice);
       if (known && Date.now() - known.time < 30 * 60 * 1000) return known.promise;
       const entry = { time: Date.now() };
       const source = document.getElementById(`brouter-${practice}`);
-      entry.promise = !source ? Promise.resolve(null) : fetchWithTimeout('https://brouter.de/brouter/profile', {
-        method: 'POST',
-        body: source.textContent.trim() + '\n'
-      }, 8000)
-        .then(res => res.ok ? res.json() : (customProfileIssue = `réponse HTTP ${res.status}`, null))
-        .then(data => {
-          if (data && data.error) customProfileIssue = String(data.error).slice(0, 160);
-          else if (data && !data.profileid) customProfileIssue = 'réponse sans identifiant de profil';
-          return data && !data.error && data.profileid ? data.profileid : null;
-        })
+      entry.promise = (!source ? Promise.resolve(null) : uploadProfile(source.textContent))
         .catch(error => { customProfileIssue = error && error.name === 'AbortError' ? 'délai dépassé' : 'requête bloquée ou refusée par le navigateur'; return null; })
         .then(id => {
           CUSTOM_PROFILE_STATE[practice] = id ? 'ok' : 'refused';
