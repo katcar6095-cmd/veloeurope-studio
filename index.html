@@ -969,7 +969,7 @@
         </div>
         <div id="visible-veloroutes-list" style="display:flex;flex-direction:column;gap:5px;max-height:165px;overflow-y:auto;font-size:12px;"></div>
       </div>
-      <div id="app-version" style="text-align:right;font-size:10px;color:#94a3b8;">Mise à jour : 19/12/2026 à 07:27</div>
+      <div id="app-version" style="text-align:right;font-size:10px;color:#94a3b8;">Mise à jour : 19/12/2026 à 13:02</div>
     </aside>
 
     <main id="map-container">
@@ -4657,14 +4657,78 @@ const VeloGeocoding = (() => {
         const clean = uniqueRoutes.filter(route => offroadMeters(route) <= OFFROAD_LIMIT_METERS);
         if (clean.length && clean.length < uniqueRoutes.length) { uniqueRoutes.length = 0; uniqueRoutes.push(...clean); }
       }
+      if (state.planMode === 'loop' && state.loopKm > 0) {
+        // Boucle : on écarte les variantes très éloignées de la distance demandée ou avec un aller-retour, s'il en reste de meilleures
+        const target = state.loopKm * 1000;
+        const near = uniqueRoutes.filter(route => Math.abs(route.distanceMeters - target) <= target * 0.25);
+        if (near.length && near.length < uniqueRoutes.length) { uniqueRoutes.length = 0; uniqueRoutes.push(...near); }
+        const noSpur = uniqueRoutes.filter(route => !hasSpur(route));
+        if (noSpur.length && noSpur.length < uniqueRoutes.length) { uniqueRoutes.length = 0; uniqueRoutes.push(...noSpur); }
+      }
       uniqueRoutes.sort(compareRoutePreferences);
       return uniqueRoutes;
     }
+
+    // Longueur du tracé qui repasse en sens inverse sur lui-même (aller-retour, « antenne »)
+    function retraceMeters(route) {
+      if (!route || !Array.isArray(route.coords) || route.coords.length < 4) return 0;
+      if (Number.isFinite(route.retraced) && route.retracedFor === route.coords.length) return route.retraced;
+      const STEP = 30, CELL = 25;
+      const mPerDegLat = 111320, mPerDegLng = 111320 * Math.cos(route.coords[0][0] * Math.PI / 180);
+      const samples = [];
+      let travelled = 0, nextAt = STEP;
+      for (let i = 1; i < route.coords.length; i++) {
+        const [la, ga] = route.coords[i - 1], [lb, gb] = route.coords[i];
+        const dy = (lb - la) * mPerDegLat, dx = (gb - ga) * mPerDegLng;
+        const len = Math.hypot(dx, dy);
+        if (!len) continue;
+        while (nextAt <= travelled + len) {
+          const d = nextAt - travelled;
+          samples.push({ x: (ga + (gb - ga) * d / len) * mPerDegLng, y: (la + (lb - la) * d / len) * mPerDegLat, hx: dx / len, hy: dy / len });
+          nextAt += STEP;
+        }
+        travelled += len;
+      }
+      const grid = new Map();
+      const margin = Math.ceil(500 / STEP);
+      let overlap = 0;
+      samples.forEach((p, i) => {
+        const cx = Math.floor(p.x / CELL), cy = Math.floor(p.y / CELL);
+        if (i > margin && i < samples.length - margin) {
+          let hit = false;
+          for (let ax = cx - 1; ax <= cx + 1 && !hit; ax++) {
+            for (let ay = cy - 1; ay <= cy + 1 && !hit; ay++) {
+              (grid.get(`${ax}:${ay}`) || []).forEach(j => {
+                const q = samples[j];
+                if (i - j > 6 && j > margin && p.hx * q.hx + p.hy * q.hy < -0.3 && Math.hypot(p.x - q.x, p.y - q.y) < CELL) hit = true;
+              });
+            }
+          }
+          if (hit) overlap += STEP;
+        }
+        const key = `${cx}:${cy}`;
+        if (!grid.has(key)) grid.set(key, []);
+        grid.get(key).push(i);
+      });
+      route.retraced = overlap;
+      route.retracedFor = route.coords.length;
+      return overlap;
+    }
+    const hasSpur = route => retraceMeters(route) > 400;
 
     function compareRoutePreferences(a, b) {
       const isBRouter = route => route.provider === 'brouter' || route.provider === 'brouter-profile-fallback';
       const providerOrder = Number(isBRouter(b)) - Number(isBRouter(a));
       if (providerOrder) return providerOrder;
+      // Boucle : pas d'aller-retour, puis la distance la plus proche de celle demandée
+      const loopTarget = state.planMode === 'loop' ? state.loopKm * 1000 : 0;
+      if (loopTarget > 0) {
+        const spur = Number(hasSpur(a)) - Number(hasSpur(b));
+        if (spur) return spur;
+        const bucket = route => Math.round(Math.abs((route.distanceMeters || 0) - loopTarget) / loopTarget * 10);
+        const closer = bucket(a) - bucket(b);
+        if (closer) return closer;
+      }
       // Par tranches de 10 % : une véloroute balisée prime, sans figer l'ordre sur un écart insignifiant.
       const markedOrder = Math.round(markedRouteShare(b) * 10) - Math.round(markedRouteShare(a) * 10);
       if (markedOrder) return markedOrder;
@@ -4854,6 +4918,9 @@ const VeloGeocoding = (() => {
       if (state.planMode === 'loop' && route.distanceMeters > 0 && state.loopKm > 0
           && Math.abs(route.distanceMeters - state.loopKm * 1000) > state.loopKm * 1000 * 0.15) {
         problems.push(`Distance de ${km(route.distanceMeters)} km au lieu des ${state.loopKm} km demandés.`);
+      }
+      if (state.planMode === 'loop' && hasSpur(route)) {
+        problems.push(`Le tracé fait un aller-retour d’environ ${km(retraceMeters(route))} km sur lui-même (antenne) : une variante sans aller-retour existe peut-être en changeant la direction ou la distance.`);
       }
       if (!problems.length && strict && route.customPractice && active && active.meters && active.totalMeters > 0 && active.meters.gravel <= active.totalMeters * 0.03) {
         goods.push('Aucun chemin meuble repéré sur ce tracé (estimation d’après OpenStreetMap : le gris reste « inconnu »).');
