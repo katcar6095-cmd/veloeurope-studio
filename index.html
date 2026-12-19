@@ -968,7 +968,7 @@
         </div>
         <div id="visible-veloroutes-list" style="display:flex;flex-direction:column;gap:5px;max-height:165px;overflow-y:auto;font-size:12px;"></div>
       </div>
-      <div id="app-version" style="text-align:right;font-size:10px;color:#94a3b8;">Mise à jour : 19/12/2026 à 06:47</div>
+      <div id="app-version" style="text-align:right;font-size:10px;color:#94a3b8;">Mise à jour : 19/12/2026 à 06:55</div>
     </aside>
 
     <main id="map-container">
@@ -2444,9 +2444,9 @@ const SurfaceAnalysis = (() => {
       const kind = cyclingFacilityKind(tags);
       const cycling = Boolean(kind && kind !== 'Chemin autorisé aux vélos');
       // Chemin ou piste dont le revêtement n'est pas dur et qui n'est pas aménagé pour les vélos
-      const offroad = ['track', 'path', 'bridleway', 'footway'].includes(String(tags.highway || '').toLowerCase())
-        && category !== 'cycleway' && category !== 'road'
-        && String(tags.bicycle || '').toLowerCase() !== 'designated';
+      const pathLike = ['track', 'path', 'bridleway', 'footway'].includes(String(tags.highway || '').toLowerCase());
+      const designated = String(tags.bicycle || '').toLowerCase() === 'designated';
+      const offroad = category === 'gravel' ? !designated : (pathLike && category === 'unknown' && !designated);
       for (let i = cursor + 1; i <= match; i++) {
         const key = edgeKey(rawCoords[i - 1], rawCoords[i]);
         const previous = edgeCategories.get(key);
@@ -3779,6 +3779,7 @@ const VeloGeocoding = (() => {
 
     // Envoie au serveur BRouter les préférences de la pratique ; il renvoie un identifiant à utiliser.
     const CUSTOM_PROFILES = new Map();
+    let customProfileIssue = '';
     function customProfileId(practice) {
       const known = CUSTOM_PROFILES.get(practice);
       if (known && Date.now() - known.time < 30 * 60 * 1000) return known.promise;
@@ -3788,9 +3789,13 @@ const VeloGeocoding = (() => {
         method: 'POST',
         body: source.textContent.trim() + '\n'
       }, 8000)
-        .then(res => res.ok ? res.json() : null)
-        .then(data => data && !data.error && data.profileid ? data.profileid : null)
-        .catch(() => null)
+        .then(res => res.ok ? res.json() : (customProfileIssue = `réponse HTTP ${res.status}`, null))
+        .then(data => {
+          if (data && data.error) customProfileIssue = String(data.error).slice(0, 160);
+          else if (data && !data.profileid) customProfileIssue = 'réponse sans identifiant de profil';
+          return data && !data.error && data.profileid ? data.profileid : null;
+        })
+        .catch(error => { customProfileIssue = error && error.name === 'AbortError' ? 'délai dépassé' : 'requête bloquée ou refusée par le navigateur'; return null; })
         .then(id => {
           if (!id) console.warn(`Préférences ${practice} non acceptées : profil standard utilisé.`);
           return id;
@@ -3985,7 +3990,7 @@ const VeloGeocoding = (() => {
       if (!applies || !first || first.provider !== 'brouter' || offroadMeters(first) <= OFFROAD_LIMIT_METERS) return first;
       let best = first, bestMeters = offroadMeters(first), spots = [];
       const ends = coordsLatLng.map(p => [p[0], p[1]]);
-      for (let round = 0; round < 2 && bestMeters > OFFROAD_LIMIT_METERS; round++) {
+      for (let round = 0; round < 3 && bestMeters > OFFROAD_LIMIT_METERS; round++) {
         // On pose des zones interdites le long des chemins repérés, sauf près des points choisis
         best.surfaceSummary.offroadRuns.forEach(run => {
           if (run.meters <= 80) return;
@@ -3997,11 +4002,11 @@ const VeloGeocoding = (() => {
             }
           });
         });
-        spots = spots.slice(0, 40);
+        spots = spots.slice(0, 80);
         if (!spots.length) break;
         const next = await fetchRouteOnce(...args, spots);
         if (!next || next.provider !== 'brouter') break;
-        if (next.distanceMeters > first.distanceMeters * 1.6 + 5000) break;
+        if (next.distanceMeters > first.distanceMeters * 1.8 + 5000) break;
         const nextMeters = offroadMeters(next);
         if (nextMeters >= bestMeters) break;
         next.offroadMeters = nextMeters;
@@ -5185,7 +5190,10 @@ const VeloGeocoding = (() => {
       const fallbackWarning = ['road', 'vtc'].includes(state.practice) && route.provider !== 'brouter' && route.provider !== 'brouter-profile-fallback'
         ? ` ⚠ Tracé de secours : le serveur BRouter n’a pas répondu${brouterIssue ? ` (${brouterIssue})` : ''}. Ce tracé ne contrôle ni les chemins ni les revêtements : ne le suivez pas sans le vérifier.`
         : '';
-      const offroadWarning = fallbackWarning || (['road', 'vtc'].includes(state.practice) && offroadMeters(route) > OFFROAD_LIMIT_METERS
+      const profileWarning = ['road', 'vtc'].includes(state.practice) && route.provider === 'brouter' && !route.customPractice
+        ? ` ⚠ Les règles cyclo/VTC n’ont pas été acceptées par BRouter (${customProfileIssue || 'raison inconnue'}) : profil standard utilisé, qui n’évite pas bien les chemins.`
+        : '';
+      const offroadWarning = fallbackWarning || profileWarning || (['road', 'vtc'].includes(state.practice) && offroadMeters(route) > OFFROAD_LIMIT_METERS
         ? ` ⚠ ${Math.round(offroadMeters(route) / 10) * 10} m de chemin non revêtu sur ce tracé : vérifiez-le avant de partir.`
         : '');
       setStatus(`Option ${index + 1} sélectionnée : ${(enriched.distanceMeters / 1000).toFixed(1)} km, ${formatDplus(enriched)} · ${routingResultDescription(route)}${markedRouteLabel}.${offroadWarning}`);
