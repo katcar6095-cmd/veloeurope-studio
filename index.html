@@ -968,7 +968,7 @@
         </div>
         <div id="visible-veloroutes-list" style="display:flex;flex-direction:column;gap:5px;max-height:165px;overflow-y:auto;font-size:12px;"></div>
       </div>
-      <div id="app-version" style="text-align:right;font-size:10px;color:#94a3b8;">Mise à jour : 19/12/2026 à 06:38</div>
+      <div id="app-version" style="text-align:right;font-size:10px;color:#94a3b8;">Mise à jour : 19/12/2026 à 06:47</div>
     </aside>
 
     <main id="map-container">
@@ -3799,6 +3799,33 @@ const VeloGeocoding = (() => {
       return entry.promise;
     }
 
+    // BRouter : 2 requêtes à la fois au maximum, un nouvel essai en cas de serveur occupé, et la raison de l'échec est conservée
+    let brouterIssue = '';
+    let brouterRunning = 0;
+    const brouterWaiting = [];
+    const brouterSlot = () => new Promise(resolve => {
+      const go = () => { brouterRunning++; resolve(); };
+      if (brouterRunning < 2) go(); else brouterWaiting.push(go);
+    });
+    const brouterRelease = () => { brouterRunning--; const next = brouterWaiting.shift(); if (next) next(); };
+    async function brouterFetch(url) {
+      await brouterSlot();
+      try {
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            const res = await fetchWithTimeout(url, {}, 25000);
+            if (res.ok) return res;
+            brouterIssue = `réponse HTTP ${res.status}`;
+            if (![429, 502, 503, 504].includes(res.status) || attempt) return res;
+          } catch (error) {
+            brouterIssue = error && error.name === 'AbortError' ? 'délai dépassé' : 'serveur injoignable';
+            if (attempt) throw error;
+          }
+          await new Promise(resolve => setTimeout(resolve, 1500));
+        }
+      } finally { brouterRelease(); }
+    }
+
     const AVOID_RADIUS_METERS = 80;
     const avoidedSpots = [];
 
@@ -3869,19 +3896,30 @@ const VeloGeocoding = (() => {
           ].join('|'));
         }
         try {
-          const res = await fetchWithTimeout(request.url, {}, request.provider === 'brouter' ? 18000 : 6500);
+          const res = request.provider === 'brouter'
+            ? await brouterFetch(request.url)
+            : await fetchWithTimeout(request.url, {}, 6500);
           if (!res.ok) {
             console.warn(`Routage ${request.provider} indisponible : HTTP ${res.status}.`);
             // Le serveur a pu effacer le profil envoyé : il sera renvoyé au prochain calcul.
             if (request.custom) CUSTOM_PROFILES.delete(request.custom);
             continue;
           }
-          const json = await res.json();
+          const body = await res.text();
+          let json;
+          try { json = JSON.parse(body); } catch (_) {
+            if (request.provider === 'brouter') {
+              brouterIssue = body.trim().slice(0, 90) || 'réponse vide';
+              if (request.custom) CUSTOM_PROFILES.delete(request.custom);
+            }
+            continue;
+          }
           if (request.provider === 'brouter') {
             const feature = json.features && json.features.find(item =>
               item.geometry && Array.isArray(item.geometry.coordinates) && item.geometry.coordinates.length >= 2
             );
-            if (!feature) continue;
+            if (!feature) { brouterIssue = 'aucun itinéraire trouvé'; continue; }
+            brouterIssue = '';
             const rawCoords = feature.geometry.coordinates.map(c => [c[1], c[0]]);
             const coords = await prepareRoutedGeometry(rawCoords, coordsLatLng, automaticLoop, requiredStops);
             if (!coords) continue;
@@ -4970,7 +5008,7 @@ const VeloGeocoding = (() => {
     }
 
     // Longs parcours : BRouter ne répond pas en une seule demande, on le calcule par tronçons
-  const LONG_STEP_METERS = 50000;
+  const LONG_STEP_METERS = 25000;
   let longUpgradeRunning = false;
 
   function cutLongRoute(coords, stops) {
@@ -5011,7 +5049,7 @@ const VeloGeocoding = (() => {
         || index !== selectedRouteAlternativeIndex
         || route.markedRouteMeters || route.coords.length < 3) return;
     const { total, pieces } = cutLongRoute(route.coords, state.planMode === 'abc' ? state.waypoints : []);
-    if (total <= LONG_STEP_METERS) return;
+    if (total < 3000) return;
     longUpgradeRunning = true;
     route.upgradeTried = true;
         const merged = { coords: [], track: [], distanceMeters: 0, durationSeconds: 0 };
@@ -5144,9 +5182,12 @@ const VeloGeocoding = (() => {
       const markedRouteLabel = markedRouteLabels.length
         ? ` · véloroutes balisées ${markedRouteLabels.join(' → ')}`
         : '';
-      const offroadWarning = ['road', 'vtc'].includes(state.practice) && offroadMeters(route) > OFFROAD_LIMIT_METERS
-        ? ` ⚠ ${Math.round(offroadMeters(route) / 10) * 10} m de chemin non revêtu sur ce tracé : vérifiez-le avant de partir.`
+      const fallbackWarning = ['road', 'vtc'].includes(state.practice) && route.provider !== 'brouter' && route.provider !== 'brouter-profile-fallback'
+        ? ` ⚠ Tracé de secours : le serveur BRouter n’a pas répondu${brouterIssue ? ` (${brouterIssue})` : ''}. Ce tracé ne contrôle ni les chemins ni les revêtements : ne le suivez pas sans le vérifier.`
         : '';
+      const offroadWarning = fallbackWarning || (['road', 'vtc'].includes(state.practice) && offroadMeters(route) > OFFROAD_LIMIT_METERS
+        ? ` ⚠ ${Math.round(offroadMeters(route) / 10) * 10} m de chemin non revêtu sur ce tracé : vérifiez-le avant de partir.`
+        : '');
       setStatus(`Option ${index + 1} sélectionnée : ${(enriched.distanceMeters / 1000).toFixed(1)} km, ${formatDplus(enriched)} · ${routingResultDescription(route)}${markedRouteLabel}.${offroadWarning}`);
     }
 
