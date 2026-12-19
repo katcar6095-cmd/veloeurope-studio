@@ -806,6 +806,7 @@
         </div>
         <div id="route-alternatives-panel" class="hidden card-soft" style="display:flex;flex-direction:column;gap:6px;padding:9px;">
           <div style="font-size:11px;font-weight:700;color:#334155;">Choisir un parcours</div>
+          <div id="route-quality-note" class="hidden" role="status" style="font-size:12px;line-height:1.45;border-radius:8px;padding:8px 10px;"></div>
           <div id="route-alternatives-hint" class="muted-xs"></div>
           <div id="route-alternatives-list" style="display:flex;flex-direction:column;gap:5px;"></div>
         </div>
@@ -968,7 +969,7 @@
         </div>
         <div id="visible-veloroutes-list" style="display:flex;flex-direction:column;gap:5px;max-height:165px;overflow-y:auto;font-size:12px;"></div>
       </div>
-      <div id="app-version" style="text-align:right;font-size:10px;color:#94a3b8;">Mise à jour : 19/12/2026 à 06:55</div>
+      <div id="app-version" style="text-align:right;font-size:10px;color:#94a3b8;">Mise à jour : 19/12/2026 à 07:06</div>
     </aside>
 
     <main id="map-container">
@@ -3780,6 +3781,7 @@ const VeloGeocoding = (() => {
     // Envoie au serveur BRouter les préférences de la pratique ; il renvoie un identifiant à utiliser.
     const CUSTOM_PROFILES = new Map();
     let customProfileIssue = '';
+    const CUSTOM_PROFILE_STATE = {};
     function customProfileId(practice) {
       const known = CUSTOM_PROFILES.get(practice);
       if (known && Date.now() - known.time < 30 * 60 * 1000) return known.promise;
@@ -3797,6 +3799,7 @@ const VeloGeocoding = (() => {
         })
         .catch(error => { customProfileIssue = error && error.name === 'AbortError' ? 'délai dépassé' : 'requête bloquée ou refusée par le navigateur'; return null; })
         .then(id => {
+          CUSTOM_PROFILE_STATE[practice] = id ? 'ok' : 'refused';
           if (!id) console.warn(`Préférences ${practice} non acceptées : profil standard utilisé.`);
           return id;
         });
@@ -4006,7 +4009,7 @@ const VeloGeocoding = (() => {
         if (!spots.length) break;
         const next = await fetchRouteOnce(...args, spots);
         if (!next || next.provider !== 'brouter') break;
-        if (next.distanceMeters > first.distanceMeters * 1.8 + 5000) break;
+        if (next.distanceMeters > first.distanceMeters * (automaticLoop ? 1.2 : 1.5) + 3000) break;
         const nextMeters = offroadMeters(next);
         if (nextMeters >= bestMeters) break;
         next.offroadMeters = nextMeters;
@@ -4803,6 +4806,52 @@ const VeloGeocoding = (() => {
       });
     }
 
+    // Commentaire visible sous « Choisir un parcours » : ce qui va ou non avec la pratique choisie
+    function updateRouteQualityNote() {
+      const box = document.getElementById('route-quality-note');
+      if (!box) return;
+      const route = routeAlternatives[selectedRouteAlternativeIndex];
+      if (!route) { box.classList.add('hidden'); return; }
+      const strict = ['road', 'vtc'].includes(state.practice);
+      const km = meters => (meters / 1000).toFixed(1).replace('.', ',');
+      const problems = [];
+      const goods = [];
+      if (route.provider !== 'brouter' && route.provider !== 'brouter-profile-fallback') {
+        problems.push(`Tracé de secours : le serveur d’itinéraires BRouter n’a pas répondu${brouterIssue ? ` (${brouterIssue})` : ''}. Ce tracé ne tient pas compte des chemins ni des revêtements.`);
+      } else if (strict && !route.customPractice) {
+        const label = state.practice === 'road' ? 'cyclotourisme' : 'VTC';
+        problems.push(`Les règles ${label} n’ont pas été acceptées par BRouter (${customProfileIssue || 'raison inconnue'}) : un profil standard a été utilisé, qui n’évite pas bien les chemins.`);
+      }
+      const active = state.activeRouteData && state.activeRouteData.surfaceSummary;
+      if (strict && active && active.meters && active.totalMeters > 0) {
+        const gravel = active.meters.gravel;
+        if (gravel > active.totalMeters * 0.03) {
+          problems.push(`${km(gravel)} km (${Math.round(gravel / active.totalMeters * 100)} %) de revêtement non dur, en orange sur la carte : à éviter en ${state.practice === 'road' ? 'cyclotourisme' : 'VTC'}.`);
+        }
+      }
+      if (strict && offroadMeters(route) > OFFROAD_LIMIT_METERS) {
+        problems.push(`${km(offroadMeters(route))} km de chemin non revêtu n’ont pas pu être évités.`);
+      }
+      if (state.planMode === 'loop' && route.distanceMeters > 0 && state.loopKm > 0
+          && Math.abs(route.distanceMeters - state.loopKm * 1000) > state.loopKm * 1000 * 0.15) {
+        problems.push(`Distance de ${km(route.distanceMeters)} km au lieu des ${state.loopKm} km demandés.`);
+      }
+      if (!problems.length && strict && route.customPractice && active && active.meters && active.totalMeters > 0 && active.meters.gravel <= active.totalMeters * 0.03) {
+        goods.push('Aucun chemin meuble repéré sur ce tracé (estimation d’après OpenStreetMap : le gris reste « inconnu »).');
+      }
+      if (!problems.length && !goods.length) { box.classList.add('hidden'); return; }
+      box.classList.remove('hidden');
+      box.style.background = problems.length ? '#fff7ed' : '#ecfdf5';
+      box.style.border = `1px solid ${problems.length ? '#fdba74' : '#6ee7b7'}`;
+      box.style.color = problems.length ? '#9a3412' : '#065f46';
+      box.innerHTML = '';
+      (problems.length ? problems : goods).forEach(text => {
+        const line = document.createElement('div');
+        line.textContent = `${problems.length ? '⚠ ' : '✓ '}${text}`;
+        box.appendChild(line);
+      });
+    }
+
     function renderRouteAlternativeOptions() {
       const panel = document.getElementById('route-alternatives-panel');
       const list = document.getElementById('route-alternatives-list');
@@ -4814,6 +4863,7 @@ const VeloGeocoding = (() => {
       const profileFallbackNotice = routeAlternatives.some(route => route.provider === 'brouter-profile-fallback')
         ? 'Une option utilise un autre profil vélo, indiqué dans sa fiche. '
         : '';
+      updateRouteQualityNote();
       hint.textContent = `${countNotice}${routeGuidanceMessage} ${profileFallbackNotice}${routingPreferenceDescription()} Le trafic réel n’est pas mesuré. Cliquez sur une autre option pour changer de parcours.`;
       list.innerHTML = '';
       routeAlternatives.forEach((route, index) => {
@@ -5661,6 +5711,7 @@ const VeloGeocoding = (() => {
 
     function renderSurfaceSummary(summary) {
       paintRouteSurfaces(summary);
+      setTimeout(() => { if (typeof updateRouteQualityNote === 'function') updateRouteQualityNote(); }, 0);
       const total = summary.totalMeters;
       const entries = [
         ['dist-cycleway', 'cycleway'],
