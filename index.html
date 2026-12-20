@@ -182,6 +182,21 @@
     .mobile-map-logo {
       display: none;
     }
+    #draw-toolbar {
+      position: absolute; left: 12px; top: 120px; z-index: 650; max-width: min(520px, calc(100% - 24px));
+      background: rgba(255, 255, 255, 0.97); border: 1px solid #cbd5e1; border-radius: 12px;
+      padding: 8px 10px; box-shadow: 0 6px 20px rgba(15, 23, 42, 0.18); display: flex; flex-direction: column; gap: 6px;
+    }
+    #draw-toolbar.hidden { display: none; }
+    #draw-live { font-size: 13px; font-weight: 700; color: #0f172a; }
+    #draw-toolbar .draw-tools { display: flex; flex-wrap: wrap; gap: 5px; }
+    #draw-toolbar button {
+      border: 1px solid #cbd5e1; background: #fff; color: #0f172a; border-radius: 8px;
+      padding: 6px 9px; font-size: 12px; font-weight: 600; cursor: pointer; min-height: 32px;
+    }
+    #draw-toolbar button:disabled { opacity: 0.4; cursor: default; }
+    #draw-toolbar button.dt-primary { background: #059669; border-color: #059669; color: #fff; }
+    .draw-ghost { width: 18px; height: 18px; border-radius: 50%; background: #fff; border: 3px solid #ea580c; box-shadow: 0 1px 5px #0006; cursor: grab; }
     .legend-pill {
       position: absolute;
       bottom: 22px;
@@ -732,15 +747,15 @@
         </div>
         <div id="draw-mode-banner" class="hidden card-soft" style="padding:8px 10px;background:#ecfdf5;border-color:#a7f3d0;font-size:11px;color:#065f46;">
           <div class="row-between">
-            <strong>Planificateur vélo : cliquez sur une piste pour y accrocher une étape</strong>
+            <strong>Tracé à vélo : touchez la carte pour poser des points, le tracé suit les routes</strong>
             <span id="draw-snap-status" class="muted-xs">Recherche des voies cyclables...</span>
-            <div class="row-gap">
+            <div class="row-gap" style="display:none;">
               <button id="btn-undo-point" type="button" class="btn btn-outline" style="padding:3px 8px;font-size:10px;">↩ Annuler point</button>
               <button id="btn-finish-draw" type="button" class="btn btn-accent" style="padding:3px 8px;font-size:10px;">Terminer</button>
             </div>
           </div>
           <div class="muted-xs" style="margin-top:5px;color:#334155;">
-            Vert : réseaux cyclables reliés d’au moins 3 km · Le point orange montre l’accrochage.
+            Faites glisser le tracé pour le modifier · glissez un point pour le déplacer · double-clic sur un point pour le retirer · vert : réseaux cyclables reliés d’au moins 3 km.
           </div>
         </div>
         <div style="display:flex;justify-content:center;">
@@ -778,18 +793,33 @@
             1. Cliquez sur la carte pour poser le point de départ A, puis choisissez une direction :
           </div>
           <div class="row-between muted-xs" style="margin-bottom:4px;">
-            <span>Distance souhaitée de la boucle</span>
-            <span id="loop-km-label" style="font-weight:700;color:#0f172a;">40 km</span>
+            <label for="loop-km-input">Distance souhaitée de la boucle</label>
+            <span><input id="loop-km-input" type="number" min="5" max="300" step="1" value="40" style="width:64px;padding:3px 6px;border:1px solid #cbd5e1;border-radius:6px;font-weight:700;text-align:right;" /> km</span>
+            <span id="loop-km-label" style="display:none;">40 km</span>
           </div>
           <input id="loop-km-slider" type="range" min="10" max="150" step="5" value="40" style="width:100%;accent-color:#059669;cursor:pointer;" />
           <div style="margin-top:8px;">
-            <div class="muted-xs" style="margin-bottom:4px;font-weight:600;color:#334155;">Direction principale de la boucle</div>
-            <div id="loop-dir-buttons" class="loop-dir-grid" role="group" aria-label="Direction de la boucle">
+            <div class="muted-xs" style="margin-bottom:4px;font-weight:600;color:#334155;">Direction</div>
+            <div id="loop-dir-buttons" class="loop-dir-grid" style="grid-template-columns:repeat(3,1fr);margin-top:0;" role="group" aria-label="Direction de la boucle">
+              <button type="button" data-loop-dir="R" class="loop-dir-btn" aria-pressed="false" title="Une direction au hasard">ALÉATOIRE</button>
+              <button type="button" data-loop-dir="V" class="loop-dir-btn" aria-pressed="false" title="Aller face au vent, retour vent dans le dos (prévision Open-Meteo au départ)">VENT ARRIÈRE</button>
               <button type="button" data-loop-dir="N" class="loop-dir-btn active" aria-pressed="true">NORD</button>
+              <button type="button" data-loop-dir="S" class="loop-dir-btn" aria-pressed="false">SUD</button>
               <button type="button" data-loop-dir="E" class="loop-dir-btn" aria-pressed="false">EST</button>
               <button type="button" data-loop-dir="W" class="loop-dir-btn" aria-pressed="false">OUEST</button>
-              <button type="button" data-loop-dir="S" class="loop-dir-btn" aria-pressed="false">SUD</button>
             </div>
+            <div id="loop-dir-note" class="muted-xs" style="margin-top:4px;"></div>
+          </div>
+          <fieldset id="loop-style-group" style="margin:10px 0 0;padding:0;border:0;display:flex;flex-direction:column;gap:5px;">
+            <legend class="muted-xs" style="padding:0;margin-bottom:4px;font-weight:600;color:#334155;">Type d’itinéraire</legend>
+            <label style="font-size:12px;display:flex;gap:7px;align-items:flex-start;"><input type="radio" name="loop-style" value="popular" checked /><span><strong>Le plus roulant et balisé</strong><br><span class="muted-xs">Pistes, voies vertes et véloroutes d’abord</span></span></label>
+            <label style="font-size:12px;display:flex;gap:7px;align-items:flex-start;"><input type="radio" name="loop-style" value="flat" /><span><strong>Dénivelé minimal</strong><br><span class="muted-xs">La variante qui monte le moins</span></span></label>
+            <label style="font-size:12px;display:flex;gap:7px;align-items:flex-start;"><input type="radio" name="loop-style" value="fluid" /><span><strong>Circulation fluide</strong><br><span class="muted-xs">Moins de virages</span></span></label>
+          </fieldset>
+          <div style="margin-top:10px;">
+            <div class="muted-xs" style="margin-bottom:4px;font-weight:600;color:#334155;">Contournements</div>
+            <label style="font-size:12px;display:flex;gap:7px;align-items:center;"><input id="loop-avoid-traffic" type="checkbox" /> Trafic dense (routes à fort passage)</label>
+            <label style="font-size:12px;display:flex;gap:7px;align-items:center;margin-top:4px;"><input id="loop-avoid-unpaved" type="checkbox" /> Routes sans revêtement <span class="muted-xs">(toujours actif en cyclotourisme et VTC)</span></label>
           </div>
         </div>
       </div>
@@ -969,7 +999,7 @@
         </div>
         <div id="visible-veloroutes-list" style="display:flex;flex-direction:column;gap:5px;max-height:165px;overflow-y:auto;font-size:12px;"></div>
       </div>
-      <div id="app-version" style="text-align:right;font-size:10px;color:#94a3b8;">Mise à jour : 19/12/2026 à 13:02</div>
+      <div id="app-version" style="text-align:right;font-size:10px;color:#94a3b8;">Mise à jour : 20/12/2026 à 06:04</div>
     </aside>
 
     <main id="map-container">
@@ -1001,6 +1031,17 @@
         <span><strong style="color:#f43f5e;">━━</strong> Véloroute Nationale (NCN)</span>
         <span><strong style="color:#38bdf8;">━━</strong> Régionale (RCN)</span>
         <span><strong style="color:#10b981;">━━</strong> Réseaux cyclables reliés ≥ 3 km</span>
+      </div>
+      <div id="draw-toolbar" class="hidden" role="toolbar" aria-label="Outils de tracé">
+        <div id="draw-live">Touchez la carte pour poser le départ</div>
+        <div class="draw-tools">
+          <button id="dt-undo" type="button" title="Annuler la dernière modification" disabled>↩ Annuler</button>
+          <button id="dt-redo" type="button" title="Rétablir" disabled>↪ Rétablir</button>
+          <button id="dt-loop" type="button" title="Revenir au point de départ">⟲ Retour au départ</button>
+          <button id="dt-reverse" type="button" title="Inverser le sens du parcours">⇄ Inverser</button>
+          <button id="dt-clear" type="button" title="Effacer tout le tracé">🗑 Effacer</button>
+          <button id="dt-done" type="button" class="dt-primary" title="Terminer et passer à l’export">✓ Terminer</button>
+        </div>
       </div>
       <div id="map"></div>
     </main>
@@ -2448,12 +2489,14 @@ const SurfaceAnalysis = (() => {
       const pathLike = ['track', 'path', 'bridleway', 'footway'].includes(String(tags.highway || '').toLowerCase());
       const designated = String(tags.bicycle || '').toLowerCase() === 'designated';
       const offroad = category === 'gravel' ? !designated : (pathLike && category === 'unknown' && !designated);
+      const busy = /^(motorway|motorway_link|trunk|trunk_link|primary|primary_link|secondary|secondary_link)$/.test(String(tags.highway || '').toLowerCase()) && !designated
+        && !/^(designated|yes)$/.test(String(tags['cycleway'] || tags['cycleway:right'] || tags['cycleway:both'] || '').toLowerCase());
       for (let i = cursor + 1; i <= match; i++) {
         const key = edgeKey(rawCoords[i - 1], rawCoords[i]);
         const previous = edgeCategories.get(key);
         edgeCategories.set(key, previous === undefined
-          ? { category, cycling, offroad }
-          : { category: previous.category === category ? category : 'unknown', cycling: previous.cycling && cycling, offroad: previous.offroad && offroad });
+          ? { category, cycling, offroad, busy }
+          : { category: previous.category === category ? category : 'unknown', cycling: previous.cycling && cycling, offroad: previous.offroad && offroad, busy: previous.busy && busy });
       }
       cursor = match;
     }
@@ -2465,10 +2508,12 @@ const SurfaceAnalysis = (() => {
     let cyclingMeters = 0;
     const runs = [];
     const offroadRuns = [];
+    let busyMeters = 0;
     for (let i = 1; i < displayedCoords.length; i++) {
       const from = displayedCoords[i - 1], to = displayedCoords[i];
       const information = edgeCategories.get(edgeKey(from, to));
       const span = distance(from, to);
+      if (information && information.busy) busyMeters += span;
       if (information && information.offroad) {
         const last = offroadRuns[offroadRuns.length - 1];
         if (last && last.end === i - 1) { last.coords.push(to); last.meters += span; last.end = i; }
@@ -2483,6 +2528,7 @@ const SurfaceAnalysis = (() => {
       meters,
       runs,
       offroadRuns: offroadRuns.map(run => ({ coords: run.coords, meters: run.meters })),
+      busyMeters,
       cyclingMeters,
       message: 'Estimation des revêtements depuis les tronçons BRouter/OpenStreetMap. Les tronçons modifiés, ambigus ou sans surface renseignée restent inconnus.'
     };
@@ -2862,7 +2908,7 @@ const VeloProject = (() => {
         planMode: oneOf(settings.planMode, ['abc', 'draw', 'loop', 'explore'], 'mode inconnu.'),
         radiusKm: number(settings.radiusKm, 'rayon incorrect.', 3, 40),
         loopKm: number(settings.loopKm, 'distance de boucle incorrecte.', 10, 150),
-        loopDirection: oneOf(settings.loopDirection, ['N', 'E', 'W', 'S'], 'direction de boucle incorrecte.'),
+        loopDirection: oneOf(settings.loopDirection, ['N', 'E', 'W', 'S', 'R', 'V'], 'direction de boucle incorrecte.'),
         averageSpeedKmh: oneOf(settings.averageSpeedKmh, [20, 22, 25, 26, 27, 28, 29, 30], 'vitesse incorrecte.'),
         weatherDeparture,
         baseLayer: oneOf(settings.baseLayer, ['osm', 'voyager', 'cyclosm', 'ign', 'ortho'], 'fond de carte inconnu.'),
@@ -3137,6 +3183,9 @@ const VeloGeocoding = (() => {
       loopDirection: 'N',
       waypoints: [],
       customDrawPoints: [],
+      loopStyle: 'popular',
+      avoidTraffic: false,
+      avoidUnpaved: false,
       activeRouteCoords: [],
       activeRouteData: null,
       circuits: [],
@@ -3489,63 +3538,191 @@ const VeloGeocoding = (() => {
     }
 
     let customDrawRequestId = 0;
+    // Historique propre au tracé (annuler / rétablir)
+    let drawUndo = [], drawRedo = [], drawLastSnap = '[]', drawSkipHistory = false;
+    let drawMarkers = [], drawLegs = [], drawGhost = null, drawGhostTimer = 0, drawGhostDragging = false;
+    const drawSnapshot = () => JSON.stringify(state.customDrawPoints.map(p => [p.lat, p.lng]));
+    function drawRecordHistory() {
+      const snap = drawSnapshot();
+      if (!drawSkipHistory && snap !== drawLastSnap) {
+        drawUndo.push(drawLastSnap);
+        if (drawUndo.length > 60) drawUndo.shift();
+        drawRedo = [];
+      }
+      drawSkipHistory = false;
+      drawLastSnap = snap;
+    }
+    function drawRestore(snapshot) {
+      state.customDrawPoints = JSON.parse(snapshot).map(([lat, lng]) => ({ lat, lng }));
+      drawLastSnap = snapshot;
+      drawSkipHistory = true;
+      updateCustomDrawnRoute();
+    }
+    function drawUndoAction() { if (!drawUndo.length) return; drawRedo.push(drawLastSnap); drawRestore(drawUndo.pop()); }
+    function drawRedoAction() { if (!drawRedo.length) return; drawUndo.push(drawLastSnap); drawRestore(drawRedo.pop()); }
+    function updateDrawToolbar(liveText) {
+      const bar = document.getElementById('draw-toolbar');
+      if (!bar) return;
+      const active = state.planMode === 'draw';
+      bar.classList.toggle('hidden', !active);
+      if (!active) return;
+      const floating = document.querySelector('#map-container .floating-bar');
+      if (floating) bar.style.top = `${floating.offsetTop + floating.offsetHeight + 10}px`;
+      const count = state.customDrawPoints.length;
+      document.getElementById('dt-undo').disabled = !drawUndo.length;
+      document.getElementById('dt-redo').disabled = !drawRedo.length;
+      document.getElementById('dt-loop').disabled = count < 2;
+      document.getElementById('dt-reverse').disabled = count < 2;
+      document.getElementById('dt-clear').disabled = count < 1;
+      document.getElementById('dt-done').disabled = count < 2;
+      if (typeof liveText === 'string') document.getElementById('draw-live').textContent = liveText;
+      else if (count === 0) document.getElementById('draw-live').textContent = 'Touchez la carte pour poser le départ';
+      else if (count === 1) document.getElementById('draw-live').textContent = 'Touchez ailleurs pour tracer : la route est suivie automatiquement';
+    }
+
+    function removeDrawGhost() {
+      clearTimeout(drawGhostTimer);
+      if (drawGhost && !drawGhostDragging) { map.removeLayer(drawGhost); drawGhost = null; }
+    }
+    function showDrawGhost(legIndex, latlng, keepMs = 900) {
+      if (state.planMode !== 'draw') return;
+      clearTimeout(drawGhostTimer);
+      if (!drawGhost) {
+        drawGhost = L.marker(latlng, {
+          draggable: true, keyboard: false, zIndexOffset: 1200,
+          icon: L.divIcon({ className: '', html: '<div class="draw-ghost"></div>', iconSize: [18, 18], iconAnchor: [9, 9] })
+        }).addTo(map);
+        drawGhost.bindTooltip('Faites glisser pour modifier le tracé', { direction: 'top', offset: [0, -8] });
+        drawGhost.on('mouseover', () => clearTimeout(drawGhostTimer));
+        drawGhost.on('mouseout', () => { if (!drawGhostDragging) drawGhostTimer = setTimeout(removeDrawGhost, 900); });
+        drawGhost.on('click', event => L.DomEvent.stopPropagation(event));
+        drawGhost.on('dragstart', () => { drawGhostDragging = true; });
+        drawGhost.on('dragend', () => {
+          const position = drawGhost.getLatLng();
+          const index = drawGhost._leg + 1;
+          drawGhostDragging = false;
+          map.removeLayer(drawGhost);
+          drawGhost = null;
+          pushHistorySnapshot();
+          const snap = findNearestCyclingPathPoint(position);
+          const point = snap ? snap.latlng : position;
+          state.customDrawPoints.splice(index, 0, { lat: point.lat, lng: point.lng, snapped: Boolean(snap) });
+          updateCustomDrawnRoute();
+        });
+      } else if (!drawGhostDragging) {
+        drawGhost.setLatLng(latlng);
+      }
+      drawGhost._leg = legIndex;
+      drawGhostTimer = setTimeout(removeDrawGhost, keepMs);
+    }
+
+    function removeCustomDrawPoint(idx) {
+      pushHistorySnapshot();
+      state.customDrawPoints.splice(idx, 1);
+      updateCustomDrawnRoute();
+    }
+
     function renderCustomDrawPoints() {
       waypointsLayerGroup.clearLayers();
+      drawMarkers = [];
       const pts = state.customDrawPoints;
       if (!pts.length) {
         renderWaypoints();
         return;
       }
-
       pts.forEach((p, idx) => {
         const isStart = idx === 0;
         const isEnd = idx === pts.length - 1 && pts.length > 1;
         const color = isStart ? '#059669' : (isEnd ? '#7c3aed' : '#0284c7');
         const marker = L.marker([p.lat, p.lng], {
           draggable: true,
+          zIndexOffset: 1000,
           icon: L.divIcon({
             className: '',
-            html: `<div style="display:flex;align-items:center;justify-content:center;width:26px;height:26px;border:2px solid #fff;border-radius:50%;background:${color};color:#fff;font-size:11px;font-weight:700;box-shadow:0 2px 6px #0005;">${idx + 1}</div>`,
+            html: `<div style="display:flex;align-items:center;justify-content:center;width:26px;height:26px;border:2px solid #fff;border-radius:50%;background:${color};color:#fff;font-size:11px;font-weight:700;box-shadow:0 2px 6px #0005;">${isStart ? 'D' : (isEnd ? 'A' : idx)}</div>`,
             iconSize: [26, 26],
             iconAnchor: [13, 13]
           })
-        }).bindTooltip(`${isStart ? 'Départ' : (isEnd ? 'Arrivée' : 'Étape')} ${idx + 1} — faire glisser pour déplacer`);
+        }).bindTooltip(`${isStart ? 'Départ' : (isEnd ? 'Arrivée' : `Étape ${idx}`)} · glissez pour déplacer · double-clic pour retirer`);
         marker.on('dragend', () => {
           pushHistorySnapshot();
           const position = marker.getLatLng();
           const snap = findNearestCyclingPathPoint(position);
           const snappedPosition = snap ? snap.latlng : position;
-          state.customDrawPoints[idx] = {
-            lat: snappedPosition.lat,
-            lng: snappedPosition.lng,
-            snapped: Boolean(snap)
-          };
+          state.customDrawPoints[idx] = { lat: snappedPosition.lat, lng: snappedPosition.lng, snapped: Boolean(snap) };
           updateCustomDrawnRoute();
         });
+        marker.on('dblclick', event => { L.DomEvent.stop(event); removeCustomDrawPoint(idx); });
+        marker.on('contextmenu', event => { L.DomEvent.stop(event); removeCustomDrawPoint(idx); });
+        marker.on('click', event => L.DomEvent.stopPropagation(event));
         marker.addTo(waypointsLayerGroup);
+        drawMarkers.push(marker);
       });
+      renderCustomDrawList();
+    }
 
+    function renderCustomDrawList() {
+      const pts = state.customDrawPoints;
       const listEl = document.getElementById('waypoints-list');
       listEl.innerHTML = '';
       pts.forEach((p, idx) => {
         const row = document.createElement('div');
         row.className = 'row-between';
         row.style.cssText = 'background:#fff;border:1px solid #e2e8f0;border-radius:8px;padding:6px 10px;';
+        const leg = idx > 0 ? drawLegs[idx - 1] : null;
+        const legText = leg && leg.distanceMeters ? ` · ${(leg.distanceMeters / 1000).toFixed(1).replace('.', ',')} km depuis le point précédent` : '';
         const pointInfo = document.createElement('span');
-        pointInfo.innerHTML = `<span style="font-weight:700;color:#059669;">#${idx + 1}</span> ${idx === 0 ? 'Départ' : (idx === pts.length - 1 ? 'Arrivée' : 'Passage')} <span class="muted-xs">${p.lat.toFixed(4)}, ${p.lng.toFixed(4)}${p.snapped ? ' · accroché à la piste' : ''}</span>`;
+        pointInfo.innerHTML = `<span style="font-weight:700;color:#059669;">${idx === 0 ? 'D' : (idx === pts.length - 1 ? 'A' : idx)}</span> ${idx === 0 ? 'Départ' : (idx === pts.length - 1 ? 'Arrivée' : 'Étape')}<span class="muted-xs">${legText}</span>`;
         const removeButton = document.createElement('button');
         removeButton.type = 'button';
         removeButton.className = 'btn btn-outline';
-        removeButton.textContent = 'Retirer';
-        removeButton.style.cssText = 'padding:3px 7px;font-size:10px;';
-        removeButton.addEventListener('click', () => {
-          pushHistorySnapshot();
-          state.customDrawPoints.splice(idx, 1);
-          updateCustomDrawnRoute();
-        });
+        removeButton.textContent = '✕';
+        removeButton.title = 'Retirer ce point';
+        removeButton.setAttribute('aria-label', `Retirer le point ${idx + 1}`);
+        removeButton.style.cssText = 'padding:3px 8px;font-size:11px;';
+        removeButton.addEventListener('click', () => removeCustomDrawPoint(idx));
         row.append(pointInfo, removeButton);
         listEl.appendChild(row);
       });
+    }
+
+    // Assemble les tronçons calculés un par un en un seul parcours
+    function mergeLegRoutes(legs) {
+      const out = { coords: [], distanceMeters: 0, durationSeconds: 0 };
+      const track = [];
+      let allTrack = true;
+      const summary = { totalMeters: 0, meters: { cycleway: 0, road: 0, gravel: 0, unknown: 0 }, runs: [], offroadRuns: [], cyclingMeters: 0 };
+      let message = '';
+      legs.forEach(leg => {
+        out.coords.push(...leg.coords.slice(out.coords.length ? 1 : 0));
+        out.distanceMeters += leg.distanceMeters || 0;
+        out.durationSeconds += leg.durationSeconds || (leg.distanceMeters || 0) / 4.5;
+        if (leg.track && leg.track.length) track.push(...leg.track); else allTrack = false;
+        const info = leg.surfaceSummary;
+        if (info) {
+          Object.keys(summary.meters).forEach(key => { summary.meters[key] += info.meters[key] || 0; });
+          summary.totalMeters += info.totalMeters || 0;
+          summary.cyclingMeters += info.cyclingMeters || 0;
+          summary.runs.push(...(info.runs || []));
+          summary.offroadRuns.push(...(info.offroadRuns || []));
+          summary.busyMeters = (summary.busyMeters || 0) + (info.busyMeters || 0);
+          message = message || info.message || '';
+        } else {
+          summary.meters.unknown += leg.distanceMeters || 0;
+          summary.totalMeters += leg.distanceMeters || 0;
+          summary.runs.push({ category: 'unknown', coords: leg.coords });
+        }
+      });
+      summary.message = message;
+      const first = legs.find(leg => leg.provider === 'brouter') || legs.find(leg => !leg.failed) || legs[0];
+      out.track = allTrack ? track : null;
+      out.surfaceSummary = summary;
+      out.provider = legs.every(leg => leg.provider === 'brouter') ? 'brouter' : (first.provider === 'brouter' ? 'osrm-bike-fallback' : first.provider);
+      out.routingProfile = first.routingProfile;
+      out.customPractice = legs.every(leg => leg.customPractice) ? first.customPractice : null;
+      out.offroadMeters = summary.offroadRuns.reduce((sum, run) => sum + run.meters, 0);
+      out.failedLegs = legs.filter(leg => leg.failed).length;
+      return out;
     }
 
     async function updateCustomDrawnRoute() {
@@ -3554,55 +3731,87 @@ const VeloGeocoding = (() => {
       clearRouteAlternatives();
       routeLayerGroup.clearLayers();
       editableRouteHandlesGroup.clearLayers();
+      removeDrawGhost();
+      drawRecordHistory();
+      drawLegs = [];
       renderCustomDrawPoints();
+      updateDrawToolbar();
       const pts = state.customDrawPoints;
       if (!pts.length) {
+        setRouteDirectionPaths([]);
         updateStatsUI(null);
         return;
       }
-
       if (pts.length < 2) {
+        setRouteDirectionPaths([]);
         updateStatsUI(null);
-        setStatus('Point de départ posé. Cliquez ailleurs sur la carte pour tracer votre parcours.');
+        setStatus('Point de départ posé. Touchez ailleurs sur la carte : le tracé suivra les routes.');
         return;
       }
 
-      const rawLatLngs = pts.map(p => [p.lat, p.lng]);
-      const straightDistance = rawLatLngs.slice(1).reduce((sum, point, idx) =>
-        sum + haversineMeters(rawLatLngs[idx], point), 0);
-      L.polyline(rawLatLngs, {
-        color: '#059669',
-        weight: 5,
-        opacity: 0.65,
-        dashArray: '7, 7'
-      }).addTo(routeLayerGroup);
-      setRouteDirectionPaths([{ coords: rawLatLngs, color: '#059669', opacity: 0.8 }]);
-      setStatus(`Calcul du parcours vélo entre ${pts.length} points...`);
+      const legCount = pts.length - 1;
+      const latlngOf = point => [point.lat, point.lng];
+      const paint = () => {
+        routeLayerGroup.clearLayers();
+        const arrows = [];
+        for (let i = 0; i < legCount; i++) {
+          const leg = drawLegs[i];
+          const coords = leg ? leg.coords : [latlngOf(pts[i]), latlngOf(pts[i + 1])];
+          const line = L.polyline(coords, leg && !leg.failed
+            ? { color: '#ea580c', weight: 6, opacity: 0.95, bubblingMouseEvents: false }
+            : { color: '#059669', weight: 5, opacity: 0.65, dashArray: '7, 7', bubblingMouseEvents: false }).addTo(routeLayerGroup);
+          line.on('mouseover mousemove', event => showDrawGhost(i, event.latlng));
+          line.on('click', event => { L.DomEvent.stopPropagation(event); showDrawGhost(i, event.latlng, 3500); });
+          arrows.push({ coords, color: leg && !leg.failed ? '#ea580c' : '#059669', opacity: leg ? 1 : 0.8 });
+        }
+        setRouteDirectionPaths(arrows);
+      };
+      paint();
+      setStatus(`Calcul du tracé entre ${pts.length} points...`);
       setRouteDownloadProgress(18, true);
-      const routed = await fetchOsrmRoute(rawLatLngs, 'bike');
+      await Promise.all(Array.from({ length: legCount }, async (_, i) => {
+        const from = latlngOf(pts[i]), to = latlngOf(pts[i + 1]);
+        let routed = null;
+        try { routed = await fetchOsrmRoute([from, to], 'bike'); } catch (error) { console.warn('Tronçon non calculé', error); }
+        if (requestId !== customDrawRequestId || state.planMode !== 'draw') return;
+        drawLegs[i] = routed && routed.coords && routed.coords.length >= 2 ? routed
+          : { failed: true, coords: [from, to], distanceMeters: haversineMeters(from, to), provider: 'none' };
+        // Le marqueur se pose sur la route réellement suivie
+        const start = drawLegs[i].coords[0], end = drawLegs[i].coords[drawLegs[i].coords.length - 1];
+        if (!drawLegs[i].failed) {
+          if (drawMarkers[i] && haversineMeters(from, start) < 300) drawMarkers[i].setLatLng(start);
+          if (drawMarkers[i + 1] && haversineMeters(to, end) < 300) drawMarkers[i + 1].setLatLng(end);
+        }
+        paint();
+        const done = drawLegs.filter(Boolean);
+        updateDrawToolbar(`${(done.reduce((sum, leg) => sum + (leg.distanceMeters || 0), 0) / 1000).toFixed(1).replace('.', ',')} km${done.length < legCount ? ' (calcul en cours…)' : ''}`);
+        setRouteDownloadProgress(18 + Math.round(70 * done.length / legCount), true);
+      }));
       if (requestId !== customDrawRequestId || state.planMode !== 'draw') return;
-      setRouteDownloadProgress(routed ? 100 : 80, true);
-      const finalCoords = (routed && routed.coords && routed.coords.length >= 2) ? routed.coords : rawLatLngs;
-      const distM = (routed && routed.distanceMeters) ? routed.distanceMeters : 0;
-
-      routeLayerGroup.clearLayers();
-      editableRouteHandlesGroup.clearLayers();
-      L.polyline(finalCoords, { color: '#ea580c', weight: 6, opacity: 0.95 }).addTo(routeLayerGroup);
-      setRouteDirectionPaths([{ coords: finalCoords, color: '#ea580c' }]);
-      const enriched = await enrichRouteData(finalCoords, distM || straightDistance, 'Parcours tracé à la main', {
-        sourceDescription: routed
-          ? `Itinéraire recalculé (${routingResultDescription(routed)}), non garanti conforme au balisage.`
-          : 'Tracé direct provisoire : aucun routage sur le réseau n’a été obtenu.',
-        surfaceAnalysisEligible: Boolean(routed),
-        surfaceSummary: routed ? routed.surfaceSummary : null,
-        track: routed ? routed.track : null,
+      renderCustomDrawList();
+      const merged = mergeLegRoutes(drawLegs);
+      const allFailed = merged.failedLegs === legCount;
+      setRouteDownloadProgress(allFailed ? 80 : 100, true);
+      const enriched = await enrichRouteData(merged.coords, merged.distanceMeters, 'Parcours tracé à la main', {
+        sourceDescription: allFailed
+          ? 'Tracé direct provisoire : aucun routage sur le réseau n’a été obtenu.'
+          : `Itinéraire recalculé (${routingResultDescription(merged)}), non garanti conforme au balisage.`,
+        surfaceAnalysisEligible: !allFailed,
+        surfaceSummary: allFailed ? null : merged.surfaceSummary,
+        track: allFailed ? null : merged.track,
         directionKnown: true
       });
       if (requestId !== customDrawRequestId || state.planMode !== 'draw') return;
       updateStatsUI(enriched);
-      setStatus(routed
-        ? `Parcours vélo calculé : ${(enriched.distanceMeters / 1000).toFixed(1)} km, ${formatDplus(enriched)} (${routingResultDescription(routed)}).`
-        : `Routage vélo indisponible : tracé direct provisoire de ${(enriched.distanceMeters / 1000).toFixed(1)} km. ${formatDplus(enriched)}.`);
+      const km = (enriched.distanceMeters / 1000).toFixed(1).replace('.', ',');
+      updateDrawToolbar(`${km} km · ${formatDplus(enriched)}`);
+      const strict = avoidsUnpaved();
+      const warning = strict && !allFailed && merged.provider !== 'brouter'
+        ? ' ⚠ Tracé de secours sur une partie : chemins et revêtements non contrôlés.'
+        : (strict && merged.offroadMeters > OFFROAD_LIMIT_METERS ? ` ⚠ ${Math.round(merged.offroadMeters / 10) * 10} m de chemin non revêtu : vérifiez ce passage.` : '');
+      setStatus(allFailed
+        ? `Routage vélo indisponible : tracé direct provisoire de ${km} km. ${formatDplus(enriched)}.`
+        : `Parcours calculé : ${km} km, ${formatDplus(enriched)} (${routingResultDescription(merged)}).${merged.failedLegs ? ` ${merged.failedLegs} tronçon(s) en tracé direct.` : ''}${warning}`);
       window.setTimeout(() => setRouteDownloadProgress(0, false), 0);
     }
 
@@ -3996,6 +4205,8 @@ const VeloGeocoding = (() => {
 
     // Cyclotourisme et VTC : un chemin forestier non revêtu n'est jamais proposé sans tentative de contournement
     const OFFROAD_LIMIT_METERS = 250;
+    const avoidsUnpaved = () => state.practice === 'road' || state.practice === 'vtc' || state.avoidUnpaved;
+    const practiceShortName = () => ({ road: 'cyclotourisme', vtc: 'VTC', gravel: 'gravel' }[state.practice] || 'ce profil');
     const offroadMeters = route => {
       if (route && Number.isFinite(route.offroadMeters)) return route.offroadMeters;
       return (route && route.surfaceSummary && route.surfaceSummary.offroadRuns || []).reduce((sum, run) => sum + run.meters, 0);
@@ -4004,7 +4215,7 @@ const VeloGeocoding = (() => {
     async function fetchOsrmRouteUncached(coordsLatLng, profile = 'bike', alternativeIndex = 0, includeFallback = true, profileOverride = null, automaticLoop = false, requiredStops = []) {
       const args = [coordsLatLng, profile, alternativeIndex, includeFallback, profileOverride, automaticLoop, requiredStops];
       const first = await fetchRouteOnce(...args, []);
-      const applies = profile === 'bike' && !profileOverride && ['road', 'vtc'].includes(state.practice);
+      const applies = profile === 'bike' && !profileOverride && avoidsUnpaved();
       if (first && first.provider === 'brouter') first.offroadMeters = offroadMeters(first);
       if (!applies || !first || first.provider !== 'brouter' || offroadMeters(first) <= OFFROAD_LIMIT_METERS) return first;
       let best = first, bestMeters = offroadMeters(first), spots = [];
@@ -4650,7 +4861,7 @@ const VeloGeocoding = (() => {
       if (!uniqueRoutes.some(route => route.provider === 'brouter' || route.provider === 'brouter-profile-fallback')) {
         (await fetchOsrmBikeAlternatives(coordsLatLng, automaticLoop, requiredStops)).forEach(addIfUnique);
       }
-      if (['road', 'vtc'].includes(state.practice)) {
+      if (avoidsUnpaved()) {
         // Le moteur de secours ne contrôle pas les chemins : il n'est proposé que s'il n'y a rien d'autre
         const checked = uniqueRoutes.filter(route => route.provider !== 'osrm-bike-fallback' && route.provider !== 'osrm');
         if (checked.length && checked.length < uniqueRoutes.length) { uniqueRoutes.length = 0; uniqueRoutes.push(...checked); }
@@ -4716,6 +4927,42 @@ const VeloGeocoding = (() => {
     }
     const hasSpur = route => retraceMeters(route) > 400;
 
+    // Montée cumulée d'après les altitudes BRouter (seuil de 3 m pour ignorer le bruit)
+    function ascentOf(route) {
+      if (Number.isFinite(route.ascentCache) && route.ascentFor === route.coords.length) return route.ascentCache;
+      let total = 0;
+      const track = route.track;
+      if (Array.isArray(track) && track.length > 1) {
+        let ref = Number(track[0][2]);
+        for (const point of track) {
+          const ele = Number(point[2]);
+          if (!Number.isFinite(ele)) continue;
+          if (ele - ref >= 3) { total += ele - ref; ref = ele; } else if (ref - ele >= 3) ref = ele;
+        }
+      }
+      route.ascentCache = total;
+      route.ascentFor = route.coords.length;
+      return total;
+    }
+    // Nombre de virages marqués par kilomètre
+    function turnsPerKm(route) {
+      const pts = [route.coords[0]];
+      route.coords.forEach(point => { if (haversineMeters(pts[pts.length - 1], point) >= 80) pts.push(point); });
+      let turns = 0;
+      for (let i = 2; i < pts.length; i++) {
+        const h1 = Math.atan2(pts[i - 1][1] - pts[i - 2][1], pts[i - 1][0] - pts[i - 2][0]);
+        const h2 = Math.atan2(pts[i][1] - pts[i - 1][1], pts[i][0] - pts[i - 1][0]);
+        let delta = Math.abs(h2 - h1) * 180 / Math.PI;
+        if (delta > 180) delta = 360 - delta;
+        if (delta > 50) turns++;
+      }
+      return turns / Math.max(1, (route.distanceMeters || 1) / 1000);
+    }
+    const busyShare = route => {
+      const info = route.surfaceSummary;
+      return info && info.totalMeters > 0 ? (info.busyMeters || 0) / info.totalMeters : 0;
+    };
+
     function compareRoutePreferences(a, b) {
       const isBRouter = route => route.provider === 'brouter' || route.provider === 'brouter-profile-fallback';
       const providerOrder = Number(isBRouter(b)) - Number(isBRouter(a));
@@ -4728,6 +4975,17 @@ const VeloGeocoding = (() => {
         const bucket = route => Math.round(Math.abs((route.distanceMeters || 0) - loopTarget) / loopTarget * 10);
         const closer = bucket(a) - bucket(b);
         if (closer) return closer;
+        if (state.avoidTraffic) {
+          const quieter = Math.round(busyShare(a) * 20) - Math.round(busyShare(b) * 20);
+          if (quieter) return quieter;
+        }
+        if (state.loopStyle === 'flat') {
+          const flatter = Math.round((ascentOf(a) - ascentOf(b)) / 40);
+          if (flatter) return flatter;
+        } else if (state.loopStyle === 'fluid') {
+          const smoother = Math.round((turnsPerKm(a) - turnsPerKm(b)) * 2);
+          if (smoother) return smoother;
+        }
       }
       // Par tranches de 10 % : une véloroute balisée prime, sans figer l'ordre sur un écart insignifiant.
       const markedOrder = Math.round(markedRouteShare(b) * 10) - Math.round(markedRouteShare(a) * 10);
@@ -4895,21 +5153,21 @@ const VeloGeocoding = (() => {
       if (!box) return;
       const route = routeAlternatives[selectedRouteAlternativeIndex];
       if (!route) { box.classList.add('hidden'); return; }
-      const strict = ['road', 'vtc'].includes(state.practice);
+      const strict = avoidsUnpaved();
       const km = meters => (meters / 1000).toFixed(1).replace('.', ',');
       const problems = [];
       const goods = [];
       if (route.provider !== 'brouter' && route.provider !== 'brouter-profile-fallback') {
         problems.push(`Tracé de secours : le serveur d’itinéraires BRouter n’a pas répondu${brouterIssue ? ` (${brouterIssue})` : ''}. Ce tracé ne tient pas compte des chemins ni des revêtements.`);
       } else if (strict && !route.customPractice) {
-        const label = state.practice === 'road' ? 'cyclotourisme' : 'VTC';
+        const label = practiceShortName();
         problems.push(`Les règles ${label} n’ont pas été acceptées par BRouter (${customProfileIssue || 'raison inconnue'}) : un profil standard a été utilisé, qui n’évite pas bien les chemins.`);
       }
       const active = state.activeRouteData && state.activeRouteData.surfaceSummary;
       if (strict && active && active.meters && active.totalMeters > 0) {
         const gravel = active.meters.gravel;
         if (gravel > active.totalMeters * 0.03) {
-          problems.push(`${km(gravel)} km (${Math.round(gravel / active.totalMeters * 100)} %) de revêtement non dur, en orange sur la carte : à éviter en ${state.practice === 'road' ? 'cyclotourisme' : 'VTC'}.`);
+          problems.push(`${km(gravel)} km (${Math.round(gravel / active.totalMeters * 100)} %) de revêtement non dur, en orange sur la carte : à éviter en ${practiceShortName()}.`);
         }
       }
       if (strict && offroadMeters(route) > OFFROAD_LIMIT_METERS) {
@@ -5323,13 +5581,13 @@ const VeloGeocoding = (() => {
       const markedRouteLabel = markedRouteLabels.length
         ? ` · véloroutes balisées ${markedRouteLabels.join(' → ')}`
         : '';
-      const fallbackWarning = ['road', 'vtc'].includes(state.practice) && route.provider !== 'brouter' && route.provider !== 'brouter-profile-fallback'
+      const fallbackWarning = avoidsUnpaved() && route.provider !== 'brouter' && route.provider !== 'brouter-profile-fallback'
         ? ` ⚠ Tracé de secours : le serveur BRouter n’a pas répondu${brouterIssue ? ` (${brouterIssue})` : ''}. Ce tracé ne contrôle ni les chemins ni les revêtements : ne le suivez pas sans le vérifier.`
         : '';
-      const profileWarning = ['road', 'vtc'].includes(state.practice) && route.provider === 'brouter' && !route.customPractice
+      const profileWarning = avoidsUnpaved() && route.provider === 'brouter' && !route.customPractice
         ? ` ⚠ Les règles cyclo/VTC n’ont pas été acceptées par BRouter (${customProfileIssue || 'raison inconnue'}) : profil standard utilisé, qui n’évite pas bien les chemins.`
         : '';
-      const offroadWarning = fallbackWarning || profileWarning || (['road', 'vtc'].includes(state.practice) && offroadMeters(route) > OFFROAD_LIMIT_METERS
+      const offroadWarning = fallbackWarning || profileWarning || (avoidsUnpaved() && offroadMeters(route) > OFFROAD_LIMIT_METERS
         ? ` ⚠ ${Math.round(offroadMeters(route) / 10) * 10} m de chemin non revêtu sur ce tracé : vérifiez-le avant de partir.`
         : '');
       setStatus(`Option ${index + 1} sélectionnée : ${(enriched.distanceMeters / 1000).toFixed(1)} km, ${formatDplus(enriched)} · ${routingResultDescription(route)}${markedRouteLabel}.${offroadWarning}`);
@@ -7529,8 +7787,36 @@ const VeloGeocoding = (() => {
       S: { label: 'SUD', bearing: 180, delta: 55 }
     };
 
+    // « Aléatoire » et « Vent arrière » se résolvent en l'une des quatre directions au moment du calcul
+    async function resolveLoopDirection(start) {
+      const note = document.getElementById('loop-dir-note');
+      const choice = state.loopDirection;
+      if (choice === 'R') {
+        const key = ['N', 'E', 'S', 'W'][Math.floor(Math.random() * 4)];
+        if (note) note.textContent = `Direction tirée au hasard : ${LOOP_DIRECTIONS[key].label}.`;
+        return key;
+      }
+      if (choice === 'V') {
+        try {
+          const res = await fetchWithTimeout(`https://api.open-meteo.com/v1/forecast?latitude=${start.lat.toFixed(4)}&longitude=${start.lng.toFixed(4)}&current=wind_direction_10m,wind_speed_10m&wind_speed_unit=kmh`, {}, 6000);
+          const data = res.ok ? await res.json() : null;
+          const from = data && data.current ? Number(data.current.wind_direction_10m) : NaN;
+          if (Number.isFinite(from)) {
+            // On part face au vent : la direction de départ est celle d'où il vient
+            const key = ['N', 'E', 'S', 'W'][Math.round((((from % 360) + 360) % 360) / 90) % 4];
+            if (note) note.textContent = `Vent de ${Math.round(data.current.wind_speed_10m)} km/h venant du ${LOOP_DIRECTIONS[key].label.toLowerCase()} environ : aller face au vent, retour vent dans le dos.`;
+            return key;
+          }
+        } catch (error) { console.warn('Vent indisponible', error); }
+        if (note) note.textContent = 'Prévision de vent indisponible : direction NORD utilisée.';
+        return 'N';
+      }
+      if (note) note.textContent = '';
+      return choice;
+    }
+
     function setLoopDirectionUI(dirKey) {
-      const validKey = LOOP_DIRECTIONS[dirKey] ? dirKey : 'N';
+      const validKey = LOOP_DIRECTIONS[dirKey] || dirKey === 'R' || dirKey === 'V' ? dirKey : 'N';
       state.loopDirection = validKey;
       document.querySelectorAll('#loop-dir-buttons [data-loop-dir]').forEach(btn => {
         const isSelected = btn.getAttribute('data-loop-dir') === validKey;
@@ -7657,7 +7943,7 @@ const VeloGeocoding = (() => {
       const start = state.waypoints[0];
       const stops = state.waypoints.slice(1).map(point => ({ lat: point.lat, lng: point.lng }));
       const requiredStops = stops.map(point => [point.lat, point.lng]);
-      const direction = state.loopDirection;
+      const direction = await resolveLoopDirection(start);
       const targetKm = state.loopKm;
       const dirCfg = LOOP_DIRECTIONS[direction] || LOOP_DIRECTIONS.N;
       const practiceLabel = {
@@ -7708,7 +7994,7 @@ const VeloGeocoding = (() => {
       if (primary) showPreliminaryRoute(primary, `Boucle ${dirCfg.label} : premier tracé affiché, recherche de mieux et de variantes...`);
 
       let adjustmentUnavailable = false;
-      const strict = ['road', 'vtc'].includes(state.practice);
+      const strict = avoidsUnpaved();
       const offroad = route => (route ? offroadMeters(route) : Infinity);
       if (primary && Math.abs(routeDistance(primary) - targetMeters) > targetMeters * 0.15) {
         const scale = Math.max(0.6, Math.min(1.8, targetMeters / routeDistance(primary)));
@@ -9093,6 +9379,7 @@ const VeloGeocoding = (() => {
       document.getElementById(idMap[mode]).classList.add('active');
       document.getElementById('loop-controls').classList.toggle('hidden', mode !== 'loop');
       document.getElementById('draw-mode-banner').classList.toggle('hidden', mode !== 'draw');
+      updateDrawToolbar();
       if (mode === 'draw') {
         if (!state.customDrawPoints.length && state.waypoints.length) {
           state.customDrawPoints = state.waypoints.map(w => ({ lat: w.lat, lng: w.lng }));
@@ -9152,6 +9439,30 @@ const VeloGeocoding = (() => {
         updateCustomDrawnRoute();
       }
     });
+    document.getElementById('dt-undo').addEventListener('click', drawUndoAction);
+    document.getElementById('dt-redo').addEventListener('click', drawRedoAction);
+    document.getElementById('dt-loop').addEventListener('click', () => {
+      const pts = state.customDrawPoints;
+      if (pts.length < 2) return;
+      if (haversineMeters([pts[pts.length - 1].lat, pts[pts.length - 1].lng], [pts[0].lat, pts[0].lng]) < 30) return;
+      pushHistorySnapshot();
+      pts.push({ lat: pts[0].lat, lng: pts[0].lng });
+      updateCustomDrawnRoute();
+    });
+    document.getElementById('dt-reverse').addEventListener('click', () => {
+      if (state.customDrawPoints.length < 2) return;
+      pushHistorySnapshot();
+      state.customDrawPoints.reverse();
+      updateCustomDrawnRoute();
+    });
+    document.getElementById('dt-clear').addEventListener('click', () => {
+      if (!state.customDrawPoints.length) return;
+      pushHistorySnapshot();
+      state.customDrawPoints = [];
+      updateCustomDrawnRoute();
+    });
+    document.getElementById('dt-done').addEventListener('click', () => document.getElementById('btn-finish-draw').click());
+    window.addEventListener('resize', () => updateDrawToolbar());
     document.getElementById('btn-finish-draw').addEventListener('click', () => {
       if (state.customDrawPoints.length >= 2) {
         pushHistorySnapshot();
@@ -9167,6 +9478,7 @@ const VeloGeocoding = (() => {
         document.getElementById('plan-abc').classList.add('active');
         document.getElementById('loop-controls').classList.add('hidden');
         document.getElementById('draw-mode-banner').classList.add('hidden');
+        updateDrawToolbar();
         renderWaypoints();
         setStatus(`Parcours enregistré avec ${state.waypoints.length} étapes. Vous pouvez l’exporter en GPX.`);
         return;
@@ -9189,7 +9501,23 @@ const VeloGeocoding = (() => {
     document.getElementById('loop-km-slider').addEventListener('input', (e) => {
       state.loopKm = Number(e.target.value);
       document.getElementById('loop-km-label').textContent = `${state.loopKm} km`;
+      document.getElementById('loop-km-input').value = String(state.loopKm);
     });
+    document.getElementById('loop-km-input').addEventListener('change', (e) => {
+      const km = Math.min(300, Math.max(5, Math.round(Number(e.target.value) || 40)));
+      e.target.value = String(km);
+      state.loopKm = km;
+      document.getElementById('loop-km-label').textContent = `${km} km`;
+      document.getElementById('loop-km-slider').value = String(Math.min(150, Math.max(10, km)));
+      if (state.planMode === 'loop' && state.waypoints.length) recomputeCurrentMode();
+    });
+    const loopOptionChanged = () => { if (state.planMode === 'loop' && state.waypoints.length) recomputeCurrentMode(); };
+    document.querySelectorAll('input[name="loop-style"]').forEach(input => input.addEventListener('change', () => {
+      state.loopStyle = input.value;
+      loopOptionChanged();
+    }));
+    document.getElementById('loop-avoid-traffic').addEventListener('change', e => { state.avoidTraffic = e.target.checked; loopOptionChanged(); });
+    document.getElementById('loop-avoid-unpaved').addEventListener('change', e => { state.avoidUnpaved = e.target.checked; loopOptionChanged(); });
     document.getElementById('loop-km-slider').addEventListener('change', () => {
       if (state.planMode === 'loop' && state.waypoints.length) {
         recomputeCurrentMode();
@@ -9532,6 +9860,7 @@ const VeloGeocoding = (() => {
       document.getElementById('radius-label').textContent = `${state.radiusKm} km`;
       document.getElementById('loop-km-slider').value = String(state.loopKm);
       document.getElementById('loop-km-label').textContent = `${state.loopKm} km`;
+      document.getElementById('loop-km-input').value = String(state.loopKm);
       setLoopDirectionUI(project.settings.loopDirection);
       document.getElementById('practice-badge').textContent = {
         road: 'Profil Route', gravel: 'Profil Gravel', vtc: 'Profil VTC'
