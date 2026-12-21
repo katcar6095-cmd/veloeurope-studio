@@ -633,6 +633,14 @@
     .ride-figures { display: grid; grid-template-columns: repeat(3, 1fr); text-align: center; }
     .ride-figures b { display: block; font-size: 26px; font-variant-numeric: tabular-nums; }
     .ride-figures span { font-size: 11px; opacity: .75; }
+    .ride-figures .small { margin-top: 6px; padding-top: 6px; border-top: 1px solid rgba(255,255,255,.14); }
+    .ride-figures .small b { font-size: 19px; }
+    .ride-turn { display: flex; align-items: center; gap: 12px; margin: 8px 0 2px; padding: 8px 12px; background: rgba(255,255,255,.12); border-radius: 12px; }
+    .ride-turn[hidden] { display: none; }
+    .ride-turn > span { font-size: 34px; line-height: 1; min-width: 40px; text-align: center; }
+    .ride-turn b { display: block; font-size: 17px; }
+    .ride-turn small { font-size: 13px; opacity: .8; }
+    .ride-voice { display: flex; align-items: center; gap: 8px; font-size: 12px; margin: 4px 0; min-height: 32px; }
     .ride-message { text-align: center; font-size: 14px; font-weight: 700; margin: 6px 0; }
     .ride-actions { display: flex; gap: 8px; }
     .ride-actions button { flex: 1; min-height: 44px; border: 0; border-radius: 10px; font-weight: 700; background: #fff; color: #0f172a; }
@@ -761,6 +769,9 @@
         <div style="display:flex;justify-content:center;">
           <button id="btn-export-gpx" type="button" class="btn btn-dark" style="min-width:220px;padding:8px 18px;">Exporter GPX</button>
         </div>
+        <label class="muted-xs" style="display:flex;justify-content:center;align-items:center;gap:6px;min-height:32px;">
+          <input type="checkbox" id="gpx-turns" checked /> Ajouter les indications de virage au GPX
+        </label>
         <div class="row-gap" style="justify-content:center;flex-wrap:wrap;">
           <button id="btn-save-project" type="button" class="btn btn-outline">Enregistrer le projet</button>
           <button id="btn-open-project" type="button" class="btn btn-outline">Ouvrir un projet</button>
@@ -835,7 +846,7 @@
           <div style="color:#94a3b8;font-style:italic;">Cliquez sur la carte ou sélectionnez une véloroute ci-dessus.</div>
         </div>
         <div id="route-alternatives-panel" class="hidden card-soft" style="display:flex;flex-direction:column;gap:6px;padding:9px;">
-          <div style="font-size:11px;font-weight:700;color:#334155;">Choisir un parcours</div>
+          <div class="row-between"><div style="font-size:11px;font-weight:700;color:#334155;">Choisir un parcours</div><button type="button" class="btn btn-outline" data-open-diagnostic style="padding:2px 7px;font-size:10px;" title="Copier un texte décrivant ce parcours pour le signaler">📋 Diagnostic</button></div>
           <div id="route-quality-note" class="hidden" role="status" style="font-size:12px;line-height:1.45;border-radius:8px;padding:8px 10px;"></div>
           <div id="route-alternatives-hint" class="muted-xs"></div>
           <div id="route-alternatives-list" style="display:flex;flex-direction:column;gap:5px;"></div>
@@ -999,7 +1010,8 @@
         </div>
         <div id="visible-veloroutes-list" style="display:flex;flex-direction:column;gap:5px;max-height:165px;overflow-y:auto;font-size:12px;"></div>
       </div>
-      <div id="app-version" style="text-align:right;font-size:10px;color:#94a3b8;">Mise à jour : 20/12/2026 à 06:04</div>
+      <div style="text-align:right;"><button type="button" class="btn btn-outline" data-open-diagnostic style="padding:3px 8px;font-size:10px;" title="Copier un texte décrivant le parcours et les réglages pour le signaler">📋 Copier le diagnostic</button></div>
+      <div id="app-version" style="text-align:right;font-size:10px;color:#94a3b8;">Mise à jour : 21/12/2026 à 07:05</div>
     </aside>
 
     <main id="map-container">
@@ -1045,6 +1057,19 @@
       </div>
       <div id="map"></div>
     </main>
+  </div>
+
+  <div id="diag-overlay" class="hidden" role="dialog" aria-modal="true" aria-labelledby="diag-title" style="position:fixed;inset:0;z-index:5000;background:rgba(15,23,42,.55);display:flex;align-items:center;justify-content:center;padding:16px;">
+    <div style="background:#fff;border-radius:14px;max-width:640px;width:100%;max-height:90vh;display:flex;flex-direction:column;gap:8px;padding:14px;box-shadow:0 20px 50px #0007;">
+      <strong id="diag-title" style="font-size:15px;">Diagnostic du parcours</strong>
+      <div class="muted-xs">Ce texte décrit votre réglage, le moteur utilisé et le parcours affiché. Il contient la position de vos points, à une dizaine de mètres près. Copiez-le et collez-le dans votre message.</div>
+      <textarea id="diag-text" readonly style="flex:1;min-height:240px;font:12px/1.4 ui-monospace,Menlo,Consolas,monospace;border:1px solid #cbd5e1;border-radius:8px;padding:8px;resize:vertical;"></textarea>
+      <div class="row-gap" style="justify-content:flex-end;">
+        <span id="diag-copied" class="muted-xs" role="status"></span>
+        <button id="diag-copy" type="button" class="btn btn-accent">Copier</button>
+        <button id="diag-close" type="button" class="btn btn-outline">Fermer</button>
+      </div>
+    </div>
   </div>
 
   <!-- Réglages adaptés des profils BRouter (licence MIT, github.com/abrensch/brouter) -->
@@ -4120,11 +4145,17 @@ const VeloGeocoding = (() => {
         }
       }
       for (const request of requests) {
-        if (avoidedSpots.length || extraNogos.length) {
+        const nearbyAvoided = (() => {
+          if (!avoidedSpots.length) return [];
+          const lats = coordsLatLng.map(p => p[0]), lngs = coordsLatLng.map(p => p[1]);
+          const [minLat, maxLat, minLng, maxLng] = [Math.min(...lats) - 0.3, Math.max(...lats) + 0.3, Math.min(...lngs) - 0.45, Math.max(...lngs) + 0.45];
+          return avoidedSpots.filter(([lat, lng]) => lat >= minLat && lat <= maxLat && lng >= minLng && lng <= maxLng).slice(0, 60);
+        })();
+        if (nearbyAvoided.length || extraNogos.length) {
           // Seul BRouter sait contourner un passage : le moteur de secours est écarté.
           if (request.provider !== 'brouter') continue;
           request.url += '&nogos=' + encodeURIComponent([
-            ...avoidedSpots.map(([lat, lng]) => `${lng.toFixed(6)},${lat.toFixed(6)},${AVOID_RADIUS_METERS}`),
+            ...nearbyAvoided.map(([lat, lng]) => `${lng.toFixed(6)},${lat.toFixed(6)},${AVOID_RADIUS_METERS}`),
             ...extraNogos.map(([lat, lng]) => `${lng.toFixed(6)},${lat.toFixed(6)},60`)
           ].join('|'));
         }
@@ -8905,6 +8936,58 @@ const VeloGeocoding = (() => {
       tidy();
     });
 
+    // Indications de virage calculées à partir de la forme du tracé (sans noms de rues ni ronds-points).
+    function computeTurns(points) {
+      if (!Array.isArray(points) || points.length < 3) return [];
+      const total = points[points.length - 1].cumMeters;
+      if (!Number.isFinite(total) || total < 80) return [];
+      let cursor = 0;
+      const at = meters => {
+        const target = Math.max(0, Math.min(total, meters));
+        while (cursor > 0 && points[cursor].cumMeters > target) cursor--;
+        while (cursor < points.length - 2 && points[cursor + 1].cumMeters < target) cursor++;
+        const a = points[cursor], b = points[cursor + 1];
+        const span = b.cumMeters - a.cumMeters || 1;
+        const t = Math.max(0, Math.min(1, (target - a.cumMeters) / span));
+        return { lat: a.lat + (b.lat - a.lat) * t, lng: a.lng + (b.lng - a.lng) * t };
+      };
+      const bearing = (a, b) => {
+        const k = Math.cos(((a.lat + b.lat) / 2) * Math.PI / 180);
+        return Math.atan2((b.lng - a.lng) * k, b.lat - a.lat) * 180 / Math.PI;
+      };
+      const signedTurn = at0 => {
+        const into = bearing(at(at0 - 40), at(at0 - 8));
+        const out = bearing(at(at0 + 8), at(at0 + 40));
+        return ((out - into + 540) % 360) - 180;
+      };
+      // Angle de tournant tous les 10 m, puis on garde le sommet de chaque virage.
+      const samples = [];
+      for (let m = 45; m <= total - 45; m += 10) samples.push({ m, angle: signedTurn(m) });
+      const turns = [];
+      let i = 0;
+      while (i < samples.length) {
+        if (Math.abs(samples[i].angle) < 35) { i++; continue; }
+        let j = i, best = i;
+        while (j < samples.length && Math.abs(samples[j].angle) >= 25) {
+          if (Math.abs(samples[j].angle) > Math.abs(samples[best].angle)) best = j;
+          j++;
+        }
+        const angle = samples[best].angle;
+        const abs = Math.abs(angle);
+        const side = angle > 0 ? 'droite' : 'gauche';
+        const kind = abs >= 150 ? 'uturn' : abs >= 100 ? 'sharp' : abs >= 60 ? 'turn' : 'slight';
+        const text = kind === 'uturn' ? 'Faites demi-tour'
+          : kind === 'sharp' ? `Tournez franchement à ${side}`
+          : kind === 'turn' ? `Tournez à ${side}`
+          : `Serrez légèrement à ${side}`;
+        const arrow = kind === 'uturn' ? '↩' : kind === 'slight' ? (angle > 0 ? '↗' : '↖') : (angle > 0 ? '➡' : '⬅');
+        const position = at(samples[best].m);
+        turns.push({ meters: samples[best].m, lat: position.lat, lng: position.lng, text, arrow, type: kind === 'uturn' ? 'U-Turn' : angle > 0 ? (kind === 'slight' ? 'Slight Right' : 'Right') : (kind === 'slight' ? 'Slight Left' : 'Left') });
+        i = j;
+      }
+      return turns;
+    }
+
     // Mode « en route » : position suivie, reste à parcourir, alerte hors parcours, écran allumé.
     (function setupRideMode() {
       const container = document.getElementById('map-container');
@@ -8913,9 +8996,14 @@ const VeloGeocoding = (() => {
         <div class="ride-panel" hidden>
           <div class="ride-figures">
             <div><b data-ride="left">--</b><span>km restants</span></div>
-            <div><b data-ride="climb">--</b><span>m D+ restants</span></div>
-            <div><b data-ride="speed">--</b><span>km/h</span></div>
+            <div><b data-ride="eta-left">--</b><span>temps restant</span></div>
+            <div><b data-ride="eta-clock">--</b><span>arrivée vers</span></div>
+            <div class="small"><b data-ride="climb">--</b><span>m D+ restants</span></div>
+            <div class="small"><b data-ride="speed">--</b><span>km/h</span></div>
+            <div class="small"><b data-ride="done">--</b><span>km parcourus</span></div>
           </div>
+          <div class="ride-turn" data-ride="turn" hidden><span data-ride="turn-arrow">⬆</span><div><b data-ride="turn-text"></b><small data-ride="turn-dist"></small></div></div>
+          <label class="ride-voice"><input type="checkbox" data-ride="voice" /> 🔊 Annonces vocales des virages</label>
           <div class="ride-message" role="status" data-ride="message"></div>
           <label class="ride-light">Assombrir
             <input type="range" min="0" max="80" step="5" value="0" data-ride="dim" />
@@ -8936,7 +9024,11 @@ const VeloGeocoding = (() => {
       const veil = document.createElement('div');
       veil.className = 'ride-dim';
       document.body.appendChild(veil);
-      try { field('dim').value = localStorage.getItem('ride-dim') || 0; } catch (_) {}
+      try { field('dim').value = localStorage.getItem('ride-dim') || 0; field('voice').checked = localStorage.getItem('ride-voice') === '1'; } catch (_) {}
+      field('voice').addEventListener('change', () => {
+        try { localStorage.setItem('ride-voice', field('voice').checked ? '1' : '0'); } catch (_) {}
+        if (field('voice').checked) speak('Annonces vocales activées');
+      });
       function applyDim() {
         const level = Number(field('dim').value);
         field('dim-value').textContent = `${level} %`;
@@ -8984,6 +9076,44 @@ const VeloGeocoding = (() => {
         return anywhere.gap <= 80 ? anywhere : (near.gap < Infinity ? near : anywhere);
       }
 
+      const roundDistance = meters => meters < 200 ? `${Math.max(10, Math.round(meters / 10) * 10)} m` : meters < 1000 ? `${Math.round(meters / 50) * 50} m` : `${(meters / 1000).toFixed(1).replace('.', ',')} km`;
+      function speak(text) {
+        try {
+          if (!field('voice').checked || !window.speechSynthesis) return;
+          speechSynthesis.cancel();
+          const utterance = new SpeechSynthesisUtterance(text);
+          utterance.lang = 'fr-FR';
+          speechSynthesis.speak(utterance);
+        } catch (_) {}
+      }
+      function showNextTurn(off, left) {
+        const box = field('turn');
+        if (off || left < 40) { box.hidden = true; return; }
+        const next = ride.turns.find(turn => turn.meters > ride.along + 10);
+        box.hidden = false;
+        if (!next || next.meters - ride.along > left) {
+          field('turn-arrow').textContent = '⬆';
+          field('turn-text').textContent = 'Continuez tout droit';
+          field('turn-dist').textContent = `jusqu’à l’arrivée · ${roundDistance(left)}`;
+          return;
+        }
+        const distance = next.meters - ride.along;
+        field('turn-arrow').textContent = distance > 1500 ? '⬆' : next.arrow;
+        field('turn-text').textContent = distance > 1500 ? 'Continuez tout droit' : next.text;
+        field('turn-dist').textContent = distance > 1500 ? `pendant ${roundDistance(distance)}` : `dans ${roundDistance(distance)}`;
+        if (distance < 160 && ride.announced !== next.meters) {
+          ride.announced = next.meters;
+          speak(distance < 30 ? `${next.text} maintenant` : `Dans ${roundDistance(distance).replace(' m', ' mètres')}, ${next.text.toLowerCase()}`);
+          if (navigator.vibrate && distance < 80) navigator.vibrate(120);
+        }
+      }
+
+      function formatRideDuration(seconds) {
+        const minutes = Math.max(1, Math.round(seconds / 60));
+        const h = Math.floor(minutes / 60), m = minutes % 60;
+        return h ? `${h} h ${String(m).padStart(2, '0')}` : `${m} min`;
+      }
+
       function onPosition({ coords }) {
         if (!ride) return;
         const position = [coords.latitude, coords.longitude];
@@ -8999,15 +9129,35 @@ const VeloGeocoding = (() => {
         const found = locate(position);
         const off = found.gap > Math.max(60, coords.accuracy * 1.5);
         ride.offCount = off ? ride.offCount + 1 : 0;
+        const previousAlong = ride.along;
         if (!off) ride.along = found.along;
+        if (ride.startAlong === null && !off) { ride.startAlong = found.along; ride.along = found.along; }
+        const now = Date.now();
+        const elapsed = ride.lastTime ? (now - ride.lastTime) / 1000 : 0;
+        ride.lastTime = now;
+        // Seul le temps réellement passé à rouler compte : les arrêts ne ralentissent pas l'estimation.
+        const metersPerSecond = elapsed > 0 ? Math.max(0, ride.along - previousAlong) / elapsed : 0;
+        const rolling = (Number.isFinite(coords.speed) && coords.speed > 0.8) || metersPerSecond > 0.8;
+        if (elapsed > 0 && elapsed < 60 && rolling) ride.movingSeconds += elapsed;
         const total = ride.points[ride.points.length - 1].cumMeters;
         const left = Math.max(0, total - ride.along);
         field('left').textContent = (left / 1000).toFixed(1);
+        field('done').textContent = (Math.min(total, ride.along) / 1000).toFixed(1);
+        // Vitesse prévue au départ, puis de plus en plus celle réellement tenue.
+        const plannedSpeed = Math.max(5, Number(getAverageSpeedKmh()) || 18) / 3.6;
+        const ridden = Math.max(0, ride.along - ride.startAlong);
+        const trust = Math.min(1, ride.movingSeconds / 1200);
+        const realSpeed = ride.movingSeconds > 60 && ridden > 300 ? ridden / ride.movingSeconds : plannedSpeed;
+        const pace = Math.max(1.5, plannedSpeed * (1 - trust) + realSpeed * trust);
+        const secondsLeft = left / pace;
+        field('eta-left').textContent = left < 40 ? '0 min' : formatRideDuration(secondsLeft);
+        field('eta-clock').textContent = left < 40 ? '--' : new Date(now + secondsLeft * 1000).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
         const here = ride.points[Math.max(0, off ? ride.index : found.index)];
         if (!off) ride.index = found.index;
         const end = ride.points[ride.points.length - 1];
         field('climb').textContent = Number.isFinite(end.dplusCum) && Number.isFinite(here.dplusCum)
           ? Math.max(0, Math.round(end.dplusCum - here.dplusCum)) : '--';
+        showNextTurn(off, left);
         const alert = ride.offCount >= 3;
         if (alert && !panel.classList.contains('off') && navigator.vibrate) navigator.vibrate([300, 150, 300]);
         panel.classList.toggle('off', alert);
@@ -9025,6 +9175,7 @@ const VeloGeocoding = (() => {
         layer.remove();
         layer.clearLayers();
         panel.hidden = true;
+        try { window.speechSynthesis && speechSynthesis.cancel(); } catch (_) {}
         panel.classList.remove('off');
         document.body.classList.remove('riding');
         applyDim();
@@ -9036,12 +9187,12 @@ const VeloGeocoding = (() => {
           return;
         }
         closeMobilePanel();
-        ride = { points: state.activeRouteData.points.slice(), along: 0, index: 0, offCount: 0, follow: true, lock: null };
+        ride = { points: state.activeRouteData.points.slice(), along: 0, startAlong: null, index: 0, offCount: 0, follow: true, lock: null, lastTime: 0, movingSeconds: 0, turns: computeTurns(state.activeRouteData.points), announced: null };
         startBtn.hidden = true;
         panel.hidden = false;
         document.body.classList.add('riding');
         applyDim();
-        ['left', 'climb', 'speed'].forEach(name => { field(name).textContent = '--'; });
+        ['left', 'climb', 'speed', 'eta-left', 'eta-clock', 'done'].forEach(name => { field(name).textContent = '--'; });
         field('message').textContent = 'Recherche de votre position…';
         layer.addTo(map);
         await keepScreenOn();
@@ -9076,6 +9227,60 @@ const VeloGeocoding = (() => {
       const clearBtn = tools.querySelector('[data-avoid="clear"]');
       const circles = L.layerGroup().addTo(map);
       let armed = false;
+      const STORE_KEY = 'veloeurope-avoided-spots-v1';
+      const saveSpots = () => { try { localStorage.setItem(STORE_KEY, JSON.stringify(avoidedSpots)); } catch (_) {} };
+      const drawSpots = () => {
+        circles.clearLayers();
+        avoidedSpots.forEach(([lat, lng]) => L.circle([lat, lng], { radius: AVOID_RADIUS_METERS, color: '#b91c1c', weight: 3, interactive: false }).addTo(circles));
+      };
+      try {
+        const stored = JSON.parse(localStorage.getItem(STORE_KEY) || '[]');
+        if (Array.isArray(stored)) stored.slice(0, 200).forEach(spot => {
+          if (Array.isArray(spot) && Number.isFinite(spot[0]) && Number.isFinite(spot[1]) && Math.abs(spot[0]) <= 90 && Math.abs(spot[1]) <= 180) avoidedSpots.push([spot[0], spot[1]]);
+        });
+      } catch (_) {}
+      drawSpots();
+      document.body.insertAdjacentHTML('beforeend', `
+        <dialog class="avoid-list" aria-labelledby="avoid-list-title" style="max-width:420px;width:calc(100% - 32px);border:1px solid #cbd5e1;border-radius:14px;padding:14px;">
+          <h3 id="avoid-list-title" style="margin:0 0 8px;font-size:15px;">🚫 Passages évités</h3>
+          <div id="avoid-list-rows" style="display:flex;flex-direction:column;gap:6px;max-height:50vh;overflow:auto;"></div>
+          <div class="row-gap" style="justify-content:flex-end;margin-top:10px;">
+            <button type="button" class="btn btn-outline" data-avoid-all>Tout retirer</button>
+            <button type="button" class="btn btn-accent" data-avoid-close>Fermer</button>
+          </div>
+        </dialog>`);
+      const listDialog = document.querySelector('.avoid-list');
+      const renderList = () => {
+        const rows = listDialog.querySelector('#avoid-list-rows');
+        rows.innerHTML = '';
+        if (!avoidedSpots.length) rows.textContent = 'Aucun passage évité.';
+        avoidedSpots.forEach(([lat, lng], index) => {
+          const row = document.createElement('div');
+          row.className = 'row-between';
+          row.style.cssText = 'border:1px solid #e2e8f0;border-radius:8px;padding:6px 8px;font-size:12px;';
+          const label = document.createElement('span');
+          label.textContent = `Passage ${index + 1} · ${lat.toFixed(4)}, ${lng.toFixed(4)}`;
+          const actions = document.createElement('span');
+          actions.className = 'row-gap';
+          const see = document.createElement('button');
+          see.type = 'button'; see.className = 'btn btn-outline'; see.textContent = 'Voir'; see.style.cssText = 'padding:3px 7px;font-size:10px;';
+          see.addEventListener('click', () => { listDialog.close(); map.flyTo([lat, lng], Math.max(map.getZoom(), 15)); });
+          const del = document.createElement('button');
+          del.type = 'button'; del.className = 'btn btn-outline'; del.textContent = 'Retirer'; del.style.cssText = 'padding:3px 7px;font-size:10px;';
+          del.addEventListener('click', () => {
+            avoidedSpots.splice(index, 1);
+            saveSpots(); drawSpots(); renderList(); recompute();
+          });
+          actions.append(see, del);
+          row.append(label, actions);
+          rows.appendChild(row);
+        });
+      };
+      listDialog.querySelector('[data-avoid-close]').addEventListener('click', () => listDialog.close());
+      listDialog.querySelector('[data-avoid-all]').addEventListener('click', () => {
+        avoidedSpots.length = 0;
+        saveSpots(); drawSpots(); renderList(); recompute();
+      });
       const infoBtn = tools.querySelector('[data-avoid="info"]');
       document.body.insertAdjacentHTML('beforeend', `
         <dialog class="avoid-help" aria-labelledby="avoid-help-title">
@@ -9085,7 +9290,7 @@ const VeloGeocoding = (() => {
             <li>Touchez sur la carte la portion impraticable.</li>
             <li>Le parcours est recalculé en la contournant.</li>
           </ol>
-          <p>Si le nouveau tracé reprend un autre bout du même chemin, recommencez. « Annuler les évitements » remet tout à zéro. Vos évitements sont oubliés au rechargement de l’appli.</p>
+          <p>Si le nouveau tracé reprend un autre bout du même chemin, recommencez. Vos passages évités sont conservés sur cet appareil : « Passages évités » permet d’en retirer un seul ou tous.</p>
           <form method="dialog"><button>J’ai compris</button></form>
         </dialog>`);
       const help = document.querySelector('.avoid-help');
@@ -9099,7 +9304,7 @@ const VeloGeocoding = (() => {
         addBtn.hidden = !(state.activeRouteData && (state.planMode === 'abc' || state.planMode === 'loop'));
         infoBtn.hidden = addBtn.hidden;
         clearBtn.hidden = !avoidedSpots.length;
-        clearBtn.textContent = `Annuler les évitements (${avoidedSpots.length})`;
+        clearBtn.textContent = `Passages évités (${avoidedSpots.length})`;
         if (addBtn.hidden && armed) arm(false);
       }
       setInterval(refresh, 800);
@@ -9120,18 +9325,15 @@ const VeloGeocoding = (() => {
         } catch (_) {}
         if (!seen) help.showModal();
       });
-      clearBtn.addEventListener('click', () => {
-        avoidedSpots.length = 0;
-        circles.clearLayers();
-        recompute();
-      });
+      clearBtn.addEventListener('click', () => { renderList(); listDialog.showModal(); });
       document.getElementById('map').addEventListener('click', event => {
         if (!armed || event.target.closest('.leaflet-control')) return;
         event.stopPropagation();
         const spot = map.mouseEventToLatLng(event);
         arm(false);
         avoidedSpots.push([spot.lat, spot.lng]);
-        L.circle(spot, { radius: AVOID_RADIUS_METERS, color: '#b91c1c', weight: 3, interactive: false }).addTo(circles);
+        saveSpots();
+        drawSpots();
         recompute();
       }, true);
     })();
@@ -9439,6 +9641,58 @@ const VeloGeocoding = (() => {
         updateCustomDrawnRoute();
       }
     });
+    // Diagnostic à copier : tout ce qu'il faut pour comprendre un tracé douteux
+    function buildDiagnostic() {
+      const round = point => `${Number(point.lat ?? point[0]).toFixed(4)},${Number(point.lng ?? point[1]).toFixed(4)}`;
+      const km = meters => (meters / 1000).toFixed(1);
+      const lines = [];
+      lines.push(`VeloEurope — diagnostic du ${new Date().toLocaleString('fr-FR')}`);
+      lines.push(document.getElementById('app-version').textContent.trim());
+      lines.push(`Navigateur : ${navigator.userAgent.slice(0, 140)}`);
+      lines.push(`Mode : ${state.planMode} · pratique : ${state.practice}`);
+      if (state.planMode === 'loop') {
+        lines.push(`Boucle : ${state.loopKm} km · direction ${state.loopDirection} · style ${state.loopStyle} · trafic dense ${state.avoidTraffic ? 'évité' : 'non'} · sans revêtement ${state.avoidUnpaved ? 'évité' : 'non'}`);
+      }
+      const waypoints = state.planMode === 'draw' ? state.customDrawPoints : state.waypoints;
+      lines.push(`Points (${waypoints.length}) : ${waypoints.slice(0, 12).map(round).join(' | ')}${waypoints.length > 12 ? ' …' : ''}`);
+      lines.push(`Règles BRouter : ${JSON.stringify(CUSTOM_PROFILE_STATE)} · refus : ${customProfileIssue || 'aucun'} · dernier échec BRouter : ${brouterIssue || 'aucun'}`);
+      lines.push(`Passages évités : ${avoidedSpots.length}`);
+      const alternatives = routeAlternatives || [];
+      alternatives.forEach((route, index) => {
+        const meters = route.surfaceSummary && route.surfaceSummary.meters;
+        const surfaces = meters ? Object.entries(meters).map(([key, value]) => `${key} ${km(value)}`).join(', ') : 'inconnues';
+        lines.push(`Option ${index + 1}${index === selectedRouteAlternativeIndex ? ' (affichée)' : ''} : ${km(route.distanceMeters)} km · moteur ${route.provider} · profil ${route.routingProfile || '?'} · règles ${route.customPractice || 'non'} · montée ${Math.round(ascentOf(route))} m · chemin non revêtu ${Math.round(offroadMeters(route))} m · aller-retour ${Math.round(retraceMeters(route))} m · trafic dense ${Math.round(busyShare(route) * 100)} % · surfaces km : ${surfaces}`);
+      });
+      if (state.planMode === 'draw' && drawLegs.length) {
+        lines.push(`Tronçons tracés : ${drawLegs.map((leg, i) => `${i + 1}:${leg ? `${km(leg.distanceMeters)} km ${leg.provider}` : '…'}`).join(' · ')}`);
+      }
+      const note = document.getElementById('route-quality-note');
+      if (note && !note.classList.contains('hidden')) lines.push(`Commentaire affiché : ${note.innerText.replace(/\s+/g, ' ').trim()}`);
+      lines.push(`Message d'état : ${document.getElementById('status-banner-text').textContent.trim()}`);
+      return lines.join('\n');
+    }
+    function openDiagnostic() {
+      document.getElementById('diag-text').value = buildDiagnostic();
+      document.getElementById('diag-copied').textContent = '';
+      document.getElementById('diag-overlay').classList.remove('hidden');
+      document.getElementById('diag-text').focus();
+      document.getElementById('diag-text').select();
+    }
+    document.querySelectorAll('[data-open-diagnostic]').forEach(button => button.addEventListener('click', openDiagnostic));
+    document.getElementById('diag-close').addEventListener('click', () => document.getElementById('diag-overlay').classList.add('hidden'));
+    document.getElementById('diag-overlay').addEventListener('click', event => { if (event.target.id === 'diag-overlay') event.currentTarget.classList.add('hidden'); });
+    document.getElementById('diag-copy').addEventListener('click', async () => {
+      const area = document.getElementById('diag-text');
+      const done = document.getElementById('diag-copied');
+      try { await navigator.clipboard.writeText(area.value); done.textContent = 'Copié ✓'; }
+      catch (_) {
+        area.focus(); area.select();
+        try { done.textContent = document.execCommand('copy') ? 'Copié ✓' : 'Sélectionnez le texte et copiez-le.'; }
+        catch (__) { done.textContent = 'Sélectionnez le texte et copiez-le.'; }
+      }
+    });
+    document.addEventListener('keydown', event => { if (event.key === 'Escape') document.getElementById('diag-overlay').classList.add('hidden'); });
+
     document.getElementById('dt-undo').addEventListener('click', drawUndoAction);
     document.getElementById('dt-redo').addEventListener('click', drawRedoAction);
     document.getElementById('dt-loop').addEventListener('click', () => {
@@ -9976,9 +10230,17 @@ const VeloGeocoding = (() => {
         const elevation = Number.isFinite(point.ele) ? `<ele>${point.ele.toFixed(1)}</ele>` : '';
         return `      <trkpt lat="${point.lat.toFixed(6)}" lon="${point.lng.toFixed(6)}">${elevation}</trkpt>`;
       }).join('\n');
+      const escapeXml = text => String(text).replace(/[<>&"']/g, ch => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' }[ch]));
+      const withTurns = document.getElementById('gpx-turns').checked;
+      const turns = withTurns ? computeTurns(state.activeRouteCoords) : [];
+      const waypoints = turns.map((turn, index) => `  <wpt lat="${turn.lat.toFixed(6)}" lon="${turn.lng.toFixed(6)}">
+    <name>${escapeXml(turn.text)}</name>
+    <desc>Virage ${index + 1} · km ${(turn.meters / 1000).toFixed(1)}</desc>
+    <type>${turn.type}</type>
+  </wpt>`).join('\n');
       const gpx = `<?xml version="1.0" encoding="UTF-8"?>
 <gpx version="1.1" creator="VeloEurope Studio" xmlns="http://www.topografix.com/GPX/1/1">
-  <trk>
+${waypoints ? waypoints + '\n' : ''}  <trk>
     <name>Veloroute VeloEurope Studio</name>
     <trkseg>
 ${trkpts}
