@@ -650,6 +650,16 @@
     .ride-light { display: flex; align-items: center; gap: 10px; font-size: 12px; margin-bottom: 6px; }
     .ride-light input { flex: 1; min-height: 44px; accent-color: #34d399; }
 
+    .locate-btn { position: absolute; z-index: 1200; right: 10px; bottom: 96px; width: 48px; height: 48px; border: 1px solid #bfdbfe; border-radius: 50%; background: #fff; color: #1d4ed8; font-size: 22px; line-height: 1; box-shadow: 0 4px 12px rgba(15,23,42,.25); cursor: pointer; }
+    .locate-btn.busy { opacity: .6; }
+    .locate-card { position: absolute; z-index: 1200; left: 8px; right: 70px; bottom: 96px; max-width: 360px; padding: 10px 12px; background: #fff; border-radius: 14px; box-shadow: 0 6px 18px rgba(15,23,42,.3); font-size: 13px; }
+    .locate-card[hidden] { display: none; }
+    .locate-card b { display: block; margin-bottom: 8px; color: #0f172a; }
+    .locate-card .locate-actions { display: flex; gap: 8px; }
+    .locate-card button { flex: 1; min-height: 44px; border: 0; border-radius: 10px; font-weight: 700; background: #e2e8f0; color: #0f172a; }
+    .locate-card button.go { background: #059669; color: #fff; }
+    .riding .locate-btn, .riding .locate-card { display: none !important; }
+
     .avoid-tools { position: absolute; z-index: 1200; right: 10px; bottom: 150px; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
     .avoid-tools button { min-height: 44px; padding: 0 14px; border: 1px solid #fecaca; border-radius: 22px; background: #fff; color: #b91c1c; font-weight: 700; box-shadow: 0 4px 12px rgba(15,23,42,.25); }
     .avoid-tools button.armed { background: #b91c1c; color: #fff; }
@@ -712,7 +722,10 @@
         <span class="label-xs" style="color:#1d4ed8;">Itinéraire avec départ, arrivée et étapes</span>
         <form id="route-entry-form" novalidate style="display:flex;flex-direction:column;gap:6px;">
           <label for="route-start-input" class="muted-xs">Départ</label>
-          <input id="route-start-input" type="text" class="input-text" placeholder="Lieu ou adresse de départ" required />
+          <div style="display:flex;gap:6px;">
+            <input id="route-start-input" type="text" class="input-text" placeholder="Lieu ou adresse de départ" required style="flex:1;min-width:0;" />
+            <button id="btn-start-here" type="button" class="btn btn-outline" style="min-height:40px;padding:0 10px;white-space:nowrap;" title="Partir de ma position actuelle" aria-label="Partir de ma position actuelle">📍 Ici</button>
+          </div>
           <div id="route-via-fields" style="display:flex;flex-direction:column;gap:5px;"></div>
           <button id="btn-add-route-stage" type="button" class="btn btn-outline" style="align-self:flex-start;padding:4px 8px;font-size:11px;">+ Ajouter une étape</button>
           <label for="route-end-input" class="muted-xs">Arrivée</label>
@@ -1011,7 +1024,7 @@
         <div id="visible-veloroutes-list" style="display:flex;flex-direction:column;gap:5px;max-height:165px;overflow-y:auto;font-size:12px;"></div>
       </div>
       <div style="text-align:right;"><button type="button" class="btn btn-outline" data-open-diagnostic style="padding:3px 8px;font-size:10px;" title="Copier un texte décrivant le parcours et les réglages pour le signaler">📋 Copier le diagnostic</button></div>
-      <div id="app-version" style="text-align:right;font-size:10px;color:#94a3b8;">Mise à jour : 21/12/2026 à 07:05</div>
+      <div id="app-version" style="text-align:right;font-size:10px;color:#94a3b8;">Mise à jour : 21/12/2026 à 16:30</div>
     </aside>
 
     <main id="map-container">
@@ -8732,8 +8745,15 @@ const VeloGeocoding = (() => {
       const locations = [];
       try {
         setStatus(`Recherche de ${queries.length} point(s)...`);
-        for (const query of queries) {
+        const startField = document.getElementById('route-start-input');
+        for (const [position, query] of queries.entries()) {
           if (requestId !== enteredRouteRequestId) return;
+          if (position === 0 && query === MY_POSITION_LABEL) {
+            const lat = Number(startField.dataset.lat), lng = Number(startField.dataset.lng);
+            if (!Number.isFinite(lat) || !Number.isFinite(lng)) throw new Error('Votre position n’est plus connue : appuyez sur « 📍 Ici » pour la retrouver.');
+            locations.push({ lat, lng, name: 'Ma position' });
+            continue;
+          }
           locations.push(await geocodeRouteLocation(query));
         }
 
@@ -9210,6 +9230,114 @@ const VeloGeocoding = (() => {
       document.getElementById('map').addEventListener('click', event => {
         if (ride && !event.target.closest('.leaflet-control')) event.stopPropagation();
       }, true);
+    })();
+
+    // « Ma position » : localiser l'appareil et partir de ce point.
+    const MY_POSITION_LABEL = '📍 Ma position';
+    (function setupLocateTool() {
+      const container = document.getElementById('map-container');
+      container.insertAdjacentHTML('beforeend', `
+        <button type="button" class="locate-btn" aria-label="Me localiser" title="Me localiser">📍</button>
+        <div class="locate-card" role="status" hidden>
+          <b data-locate="text"></b>
+          <div class="locate-actions">
+            <button type="button" class="go" data-locate="go">🚩 Partir d’ici</button>
+            <button type="button" data-locate="close">Fermer</button>
+          </div>
+        </div>`);
+      const button = container.querySelector('.locate-btn');
+      const card = container.querySelector('.locate-card');
+      const text = card.querySelector('[data-locate="text"]');
+      const startInput = document.getElementById('route-start-input');
+      const here = L.layerGroup().addTo(map);
+      let found = null;
+
+      // Dès que la saisie est modifiée à la main, la position mémorisée n'est plus valable.
+      startInput.addEventListener('input', () => { if (startInput.value !== MY_POSITION_LABEL) { delete startInput.dataset.lat; delete startInput.dataset.lng; } });
+
+      function locate() {
+        return new Promise((resolve, reject) => {
+          if (!navigator.geolocation) return reject(new Error('La position n’est pas disponible sur cet appareil.'));
+          navigator.geolocation.getCurrentPosition(
+            position => resolve({ lat: position.coords.latitude, lng: position.coords.longitude, accuracy: position.coords.accuracy }),
+            error => reject(new Error({
+              1: 'Autorisez l’accès à votre position pour partir d’ici.',
+              2: 'Votre position est momentanément indisponible.',
+              3: 'La localisation a expiré. Réessayez.'
+            }[error.code] || 'Impossible d’obtenir votre position.')),
+            { enableHighAccuracy: true, timeout: 12000, maximumAge: 30000 }
+          );
+        });
+      }
+      const mark = point => {
+        here.clearLayers();
+        L.circle([point.lat, point.lng], { radius: point.accuracy, weight: 0, fillOpacity: 0.15, interactive: false }).addTo(here);
+        L.circleMarker([point.lat, point.lng], { radius: 9, color: '#fff', weight: 3, fillColor: '#2563eb', fillOpacity: 1, interactive: false }).addTo(here);
+      };
+      const accuracyText = point => point.accuracy > 100 ? ` (précision faible : ± ${Math.round(point.accuracy)} m)` : ` (± ${Math.round(point.accuracy)} m)`;
+
+      function setStart(point) {
+        pushHistorySnapshot();
+        const start = { lat: point.lat, lng: point.lng, name: 'Départ A' };
+        startInput.value = MY_POSITION_LABEL;
+        startInput.dataset.lat = String(point.lat);
+        startInput.dataset.lng = String(point.lng);
+        if (state.planMode === 'draw') {
+          if (state.customDrawPoints.length) {
+            setStatus('Le tracé a déjà un départ. Appuyez sur « Effacer », puis sur 📍 pour repartir de votre position.');
+            return;
+          }
+          addCustomDrawPoint(L.latLng(point.lat, point.lng));
+          return;
+        }
+        if (state.planMode === 'loop' || !state.waypoints.length) state.waypoints = [start];
+        else state.waypoints[0] = start;
+        renderWaypoints();
+        recomputeCurrentMode();
+        setStatus('Départ placé sur votre position.');
+      }
+
+      button.addEventListener('click', async () => {
+        button.classList.add('busy');
+        setStatus('Localisation en cours...');
+        try {
+          found = await locate();
+          mark(found);
+          map.setView([found.lat, found.lng], Math.max(map.getZoom(), 15));
+          text.textContent = `📍 Vous êtes ici${accuracyText(found)}`;
+          card.hidden = false;
+          setStatus('Position trouvée. Touchez « Partir d’ici » pour en faire le départ.');
+        } catch (error) {
+          setStatus(error.message);
+        } finally {
+          button.classList.remove('busy');
+        }
+      });
+      card.querySelector('[data-locate="close"]').addEventListener('click', () => { card.hidden = true; });
+      card.querySelector('[data-locate="go"]').addEventListener('click', () => {
+        if (!found) return;
+        card.hidden = true;
+        setStart(found);
+      });
+      document.getElementById('btn-start-here').addEventListener('click', async event => {
+        const trigger = event.currentTarget;
+        trigger.disabled = true;
+        setStatus('Localisation en cours...');
+        try {
+          const point = await locate();
+          mark(point);
+          startInput.value = MY_POSITION_LABEL;
+          startInput.dataset.lat = String(point.lat);
+          startInput.dataset.lng = String(point.lng);
+          setStatus(`Départ : votre position${accuracyText(point)}. Renseignez l’arrivée puis calculez l’itinéraire.`);
+        } catch (error) {
+          setStatus(error.message);
+        } finally {
+          trigger.disabled = false;
+        }
+      });
+      // Les points de l'appareil ne sont jamais conservés dans un projet enregistré.
+      map.on('click', () => { card.hidden = true; });
     })();
 
     // « Éviter un passage » : toucher le chemin impraticable, le parcours est recalculé sans lui.
@@ -10104,7 +10232,7 @@ const VeloGeocoding = (() => {
       document.getElementById('circuits-list').textContent = 'Relancez la recherche pour afficher les aménagements cyclables.';
       document.getElementById('circuits-status').textContent = 'Prêt';
       setNearbySearchStatus('En attente de recherche.');
-      document.getElementById('route-start-input').value = project.form.start;
+      document.getElementById('route-start-input').value = project.form.start === MY_POSITION_LABEL ? '' : project.form.start;
       document.getElementById('route-end-input').value = project.form.end;
       document.getElementById('route-via-fields').replaceChildren();
       project.form.via.forEach(value => { addRouteStageField(false).value = value; });
