@@ -1024,7 +1024,7 @@
         <div id="visible-veloroutes-list" style="display:flex;flex-direction:column;gap:5px;max-height:165px;overflow-y:auto;font-size:12px;"></div>
       </div>
       <div style="text-align:right;"><button type="button" class="btn btn-outline" data-open-diagnostic style="padding:3px 8px;font-size:10px;" title="Copier un texte décrivant le parcours et les réglages pour le signaler">📋 Copier le diagnostic</button></div>
-      <div id="app-version" style="text-align:right;font-size:10px;color:#94a3b8;">Mise à jour : 21/12/2026 à 16:30</div>
+      <div id="app-version" style="text-align:right;font-size:10px;color:#94a3b8;">Mise à jour : 22/12/2026 à 09:56</div>
     </aside>
 
     <main id="map-container">
@@ -4074,13 +4074,16 @@ const VeloGeocoding = (() => {
     let brouterIssue = '';
     let brouterRunning = 0;
     const brouterWaiting = [];
-    const brouterSlot = () => new Promise(resolve => {
+    // Priorité : 0 = trajet principal, 1 = ses corrections, 2 = variantes, 3 = corrections des variantes
+    const brouterSlot = (priority = 2) => new Promise(resolve => {
       const go = () => { brouterRunning++; resolve(); };
-      if (brouterRunning < 2) go(); else brouterWaiting.push(go);
+      if (brouterRunning < 2) { go(); return; }
+      brouterWaiting.push({ go, priority });
+      brouterWaiting.sort((a, b) => a.priority - b.priority);
     });
-    const brouterRelease = () => { brouterRunning--; const next = brouterWaiting.shift(); if (next) next(); };
-    async function brouterFetch(url) {
-      await brouterSlot();
+    const brouterRelease = () => { brouterRunning--; const next = brouterWaiting.shift(); if (next) next.go(); };
+    async function brouterFetch(url, priority = 2) {
+      await brouterSlot(priority);
       try {
         for (let attempt = 0; attempt < 2; attempt++) {
           try {
@@ -4174,7 +4177,7 @@ const VeloGeocoding = (() => {
         }
         try {
           const res = request.provider === 'brouter'
-            ? await brouterFetch(request.url)
+            ? await brouterFetch(request.url, (alternativeIndex === 0 ? 0 : 2) + (extraNogos.length ? 1 : 0))
             : await fetchWithTimeout(request.url, {}, 6500);
           if (!res.ok) {
             console.warn(`Routage ${request.provider} indisponible : HTTP ${res.status}.`);
@@ -4256,15 +4259,19 @@ const VeloGeocoding = (() => {
       return (route && route.surfaceSummary && route.surfaceSummary.offroadRuns || []).reduce((sum, run) => sum + run.meters, 0);
     };
 
+    let ROUTE_PREVIEW_HOOK = null;
     async function fetchOsrmRouteUncached(coordsLatLng, profile = 'bike', alternativeIndex = 0, includeFallback = true, profileOverride = null, automaticLoop = false, requiredStops = []) {
       const args = [coordsLatLng, profile, alternativeIndex, includeFallback, profileOverride, automaticLoop, requiredStops];
       const first = await fetchRouteOnce(...args, []);
       const applies = profile === 'bike' && !profileOverride && avoidsUnpaved();
+      if (alternativeIndex === 0 && first && typeof ROUTE_PREVIEW_HOOK === 'function') {
+        try { ROUTE_PREVIEW_HOOK(first, coordsLatLng, applies && first.provider === 'brouter' && offroadMeters(first) > OFFROAD_LIMIT_METERS); } catch (_) {}
+      }
       if (first && first.provider === 'brouter') first.offroadMeters = offroadMeters(first);
       if (!applies || !first || first.provider !== 'brouter' || offroadMeters(first) <= OFFROAD_LIMIT_METERS) return first;
       let best = first, bestMeters = offroadMeters(first), spots = [];
       const ends = coordsLatLng.map(p => [p[0], p[1]]);
-      for (let round = 0; round < 3 && bestMeters > OFFROAD_LIMIT_METERS; round++) {
+      for (let round = 0; round < (alternativeIndex === 0 ? 3 : 1) && bestMeters > OFFROAD_LIMIT_METERS; round++) {
         // On pose des zones interdites le long des chemins repérés, sauf près des points choisis
         best.surfaceSummary.offroadRuns.forEach(run => {
           if (run.meters <= 80) return;
@@ -7753,14 +7760,28 @@ const VeloGeocoding = (() => {
       let markedRoute = null;
       let optionsReady = false;
       setStatus('Recherche d’une véloroute balisée et calcul des options...');
+      let previewShown = false;
+      ROUTE_PREVIEW_HOOK = (route, coords, checking) => {
+        if (previewShown || optionsReady || requestId !== routeAlternativesRequestId || coords !== directWaypoints) return;
+        if (!route || !isSaneEuropeanRoute(route, directWaypoints)) return;
+        previewShown = true;
+        showPreliminaryRoute(route, checking
+          ? 'Aperçu du trajet : vérification des chemins non revêtus en cours, ne le suivez pas encore...'
+          : 'Trajet direct affiché ; recherche des variantes en cours...');
+      };
       directPromise.then(([first]) => {
         if (!optionsReady && requestId === routeAlternativesRequestId && first && isSaneEuropeanRoute(first, directWaypoints)) {
-          showPreliminaryRoute(first, 'Trajet direct affiché ; recherche des véloroutes balisées en cours...');
+          previewShown = true;
+          showPreliminaryRoute(first, 'Trajet principal vérifié ; calcul des autres options en cours...');
         }
       });
       try {
         setRouteDownloadProgress(24, true);
-        markedRoute = await findMarkedRouteForWaypoints(waypoints);
+        // Une recherche de véloroutes trop lente ne doit pas retarder les itinéraires déjà calculés.
+        markedRoute = await Promise.race([
+          findMarkedRouteForWaypoints(waypoints),
+          new Promise((_, reject) => setTimeout(() => reject(new Error('délai de 7 s dépassé')), 7000))
+        ]);
       } catch (error) {
         const reason = error instanceof Error ? ` (${error.message})` : '';
         routeGuidanceMessage = `Recherche des véloroutes balisées indisponible${reason} ; le trajet sera calculé avec le profil vélo.`;
