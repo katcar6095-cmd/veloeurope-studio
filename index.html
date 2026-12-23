@@ -1024,7 +1024,7 @@
         <div id="visible-veloroutes-list" style="display:flex;flex-direction:column;gap:5px;max-height:165px;overflow-y:auto;font-size:12px;"></div>
       </div>
       <div style="text-align:right;"><button type="button" class="btn btn-outline" data-open-diagnostic style="padding:3px 8px;font-size:10px;" title="Copier un texte décrivant le parcours et les réglages pour le signaler">📋 Copier le diagnostic</button></div>
-      <div id="app-version" style="text-align:right;font-size:10px;color:#94a3b8;">Mise à jour : 22/12/2026 à 09:56</div>
+      <div id="app-version" style="text-align:right;font-size:10px;color:#94a3b8;">Mise à jour : 23/12/2026 à 06:19</div>
     </aside>
 
     <main id="map-container">
@@ -1245,7 +1245,7 @@ assign town_penalty
      switch estimated_town_class=4  0.7
      switch estimated_town_class=5  0.8
      switch estimated_town_class=6  1 99 0
-assign costfactor
+assign basecostfactor
   switch and highway= not route=ferry  10000
   switch or highway=proposed highway=abandoned 10000
   min 9999
@@ -1277,6 +1277,9 @@ assign costfactor
    switch or bicycle=designated bicycle_road=yes switch isunpaved 6 1.2
    switch ispaved 6.0 switch isunpaved 10000 8.0
   10.0
+# Les véloroutes sont préférées : hors véloroute, un tronçon coûte 30 % de plus
+assign offroutefactor switch any_cycleroute 1.0 switch or highway=cycleway or bicycle=designated bicycle_road=yes 1.0 1.3
+assign costfactor switch greater basecostfactor 9998 basecostfactor multiply basecostfactor offroutefactor
 assign priorityclassifier =
   if      ( highway=motorway                         ) then  30
   else if ( highway=motorway_link                    ) then  29
@@ -1494,7 +1497,7 @@ assign hikingpenalty
 assign mtbpenalty
     if mtb:scale=     then 1.0 else    if mtb:scale=0-    then 1.2 else
     if mtb:scale=0    then 1.5 else    if mtb:scale=0+    then 3.0 else 9.0
-assign notcycleroutepenalty switch any_cycleroute 1.0 switch not prefer_cycle_routes 1.03 1.35
+assign notcycleroutepenalty switch any_cycleroute 1.0 switch not prefer_cycle_routes 1.03 1.5
 assign notcyclewaypenalty switch bicycle_road=yes 1.0 switch any_cycleway 1.02 1.06
 assign maxspeedpenalty
     switch maxspeed=50   1.0
@@ -1805,7 +1808,7 @@ assign town_penalty
      switch estimated_town_class=5  1.4
      switch estimated_town_class=6  1.6 99 0
 assign isresidentialorliving = or highway=residential|living_street living_street=yes
-assign costfactor
+assign basecostfactor
   if ( and highway= not route=ferry ) then 10000
   else if ( highway=motorway|motorway_link          ) then   10000
   else if ( highway=proposed|abandoned|construction ) then   10000
@@ -1842,6 +1845,14 @@ assign costfactor
   else if ( highway=tertiary|tertiary_link   ) then ( if isbike then 1.0 else 1.2 )
   else if ( highway=unclassified             ) then ( if isbike then 1.0 else 1.3 )
   else 2.0
+# Les véloroutes (EuroVelo, nationales, régionales, locales) sont préférées : hors véloroute, un tronçon coûte 35 % de plus
+assign offroutefactor =
+  if any_cycleroute then 1.0
+  else if ( or highway=cycleway bicycle=designated bicycle_road=yes cyclestreet=yes ) then 1.0
+  else 1.35
+assign costfactor =
+  if ( greater basecostfactor 9998 ) then basecostfactor
+  else ( multiply basecostfactor offroutefactor )
 assign priorityclassifier =
   if      ( highway=motorway                          ) then  30
   else if ( highway=motorway_link                     ) then  29
@@ -4037,7 +4048,10 @@ const VeloGeocoding = (() => {
         .replace(new RegExp(`${escaped}=(?=[\\s)]|$)`, 'g'), 'true')
         .replace(new RegExp(`${escaped}=[^\\s)]+`, 'g'), 'false');
     }
-    async function uploadProfile(source) {
+    // Si le serveur refuse la préférence « véloroutes » (erreur de syntaxe), on renvoie les règles d'avant, qui étaient acceptées.
+    const withoutCycleRouteBonus = text => text.replace(/# Les véloroutes[\s\S]*?(?=assign priorityclassifier)/, '').replace('assign basecostfactor', 'assign costfactor');
+    let cycleRouteBonusRefused = '';
+    async function uploadProfile(source, legacy = false) {
       let profile = source.trim() + '\n';
       const removed = [];
       for (let attempt = 0; attempt < 10; attempt++) {
@@ -4047,7 +4061,14 @@ const VeloGeocoding = (() => {
         if (data && !data.error && data.profileid) { if (removed.length) console.info('Étiquettes inconnues du serveur ignorées :', removed); return data.profileid; }
         const message = data && data.error ? String(data.error) : 'réponse sans identifiant de profil';
         const unknown = /unknown lookup name:\s*([^\s)]+)/.exec(message);
-        if (!unknown || removed.includes(unknown[1])) { customProfileIssue = message.slice(0, 160); return null; }
+        if (!unknown || removed.includes(unknown[1])) {
+          if (!legacy && source.includes('basecostfactor')) {
+            const accepted = await uploadProfile(withoutCycleRouteBonus(source), true);
+            if (accepted) { cycleRouteBonusRefused = message.slice(0, 120); customProfileIssue = ''; return accepted; }
+          }
+          customProfileIssue = message.slice(0, 160);
+          return null;
+        }
         removed.push(unknown[1]);
         profile = withoutLookup(profile, unknown[1]);
       }
@@ -5213,6 +5234,9 @@ const VeloGeocoding = (() => {
       } else if (strict && !route.customPractice) {
         const label = practiceShortName();
         problems.push(`Les règles ${label} n’ont pas été acceptées par BRouter (${customProfileIssue || 'raison inconnue'}) : un profil standard a été utilisé, qui n’évite pas bien les chemins.`);
+      }
+      if (cycleRouteBonusRefused && route.customPractice) {
+        problems.push(`La préférence pour les véloroutes n’a pas été acceptée par BRouter (${cycleRouteBonusRefused}) : le tracé les suit moins bien.`);
       }
       const active = state.activeRouteData && state.activeRouteData.surfaceSummary;
       if (strict && active && active.meters && active.totalMeters > 0) {
@@ -9385,7 +9409,7 @@ const VeloGeocoding = (() => {
       try {
         const stored = JSON.parse(localStorage.getItem(STORE_KEY) || '[]');
         if (Array.isArray(stored)) stored.slice(0, 200).forEach(spot => {
-          if (Array.isArray(spot) && Number.isFinite(spot[0]) && Number.isFinite(spot[1]) && Math.abs(spot[0]) <= 90 && Math.abs(spot[1]) <= 180) avoidedSpots.push([spot[0], spot[1]]);
+          if (Array.isArray(spot) && Number.isFinite(spot[0]) && Number.isFinite(spot[1]) && Math.abs(spot[0]) <= 90 && Math.abs(spot[1]) <= 180) avoidedSpots.push(Number.isFinite(spot[2]) ? [spot[0], spot[1], spot[2]] : [spot[0], spot[1]]);
         });
       } catch (_) {}
       drawSpots();
@@ -9403,12 +9427,19 @@ const VeloGeocoding = (() => {
         const rows = listDialog.querySelector('#avoid-list-rows');
         rows.innerHTML = '';
         if (!avoidedSpots.length) rows.textContent = 'Aucun passage évité.';
-        avoidedSpots.forEach(([lat, lng], index) => {
+        // Les points posés d'un seul geste (même groupe) forment un seul passage.
+        const seenGroups = new Set();
+        const shown = [];
+        avoidedSpots.forEach(([lat, lng, group], index) => {
+          if (Number.isFinite(group)) { if (seenGroups.has(group)) return; seenGroups.add(group); }
+          shown.push({ lat, lng, group, index });
+        });
+        shown.forEach(({ lat, lng, group, index }, rank) => {
           const row = document.createElement('div');
           row.className = 'row-between';
           row.style.cssText = 'border:1px solid #e2e8f0;border-radius:8px;padding:6px 8px;font-size:12px;';
           const label = document.createElement('span');
-          label.textContent = `Passage ${index + 1} · ${lat.toFixed(4)}, ${lng.toFixed(4)}`;
+          label.textContent = `Passage ${rank + 1} · ${lat.toFixed(4)}, ${lng.toFixed(4)}`;
           const actions = document.createElement('span');
           actions.className = 'row-gap';
           const see = document.createElement('button');
@@ -9417,7 +9448,9 @@ const VeloGeocoding = (() => {
           const del = document.createElement('button');
           del.type = 'button'; del.className = 'btn btn-outline'; del.textContent = 'Retirer'; del.style.cssText = 'padding:3px 7px;font-size:10px;';
           del.addEventListener('click', () => {
-            avoidedSpots.splice(index, 1);
+            if (Number.isFinite(group)) {
+              for (let k = avoidedSpots.length - 1; k >= 0; k--) if (avoidedSpots[k][2] === group) avoidedSpots.splice(k, 1);
+            } else avoidedSpots.splice(index, 1);
             saveSpots(); drawSpots(); renderList(); recompute();
           });
           actions.append(see, del);
@@ -9439,7 +9472,7 @@ const VeloGeocoding = (() => {
             <li>Touchez sur la carte la portion impraticable.</li>
             <li>Le parcours est recalculé en la contournant.</li>
           </ol>
-          <p>Si le nouveau tracé reprend un autre bout du même chemin, recommencez. Vos passages évités sont conservés sur cet appareil : « Passages évités » permet d’en retirer un seul ou tous.</p>
+          <p>L’appli bloque environ 500 m du tracé autour du point touché. Si le nouveau tracé reprend un autre bout du même chemin, recommencez. Vos passages évités sont conservés sur cet appareil : « Passages évités » permet d’en retirer un seul ou tous.</p>
           <form method="dialog"><button>J’ai compris</button></form>
         </dialog>`);
       const help = document.querySelector('.avoid-help');
@@ -9453,7 +9486,8 @@ const VeloGeocoding = (() => {
         addBtn.hidden = !(state.activeRouteData && (state.planMode === 'abc' || state.planMode === 'loop'));
         infoBtn.hidden = addBtn.hidden;
         clearBtn.hidden = !avoidedSpots.length;
-        clearBtn.textContent = `Passages évités (${avoidedSpots.length})`;
+        const passageCount = new Set(avoidedSpots.map((spot, index) => Number.isFinite(spot[2]) ? 'g' + spot[2] : 's' + index)).size;
+        clearBtn.textContent = `Passages évités (${passageCount})`;
         if (addBtn.hidden && armed) arm(false);
       }
       setInterval(refresh, 800);
@@ -9480,7 +9514,35 @@ const VeloGeocoding = (() => {
         event.stopPropagation();
         const spot = map.mouseEventToLatLng(event);
         arm(false);
-        avoidedSpots.push([spot.lat, spot.lng]);
+        // Le point touché est ramené sur le tracé, puis environ 500 m de ce tracé sont bloqués :
+        // sinon le calcul reprend la même route juste après le petit cercle.
+        const group = Date.now();
+        const added = [];
+        const points = state.activeRouteData && state.activeRouteData.points;
+        if (Array.isArray(points) && points.length > 2) {
+          let nearest = 0, nearestDistance = Infinity;
+          points.forEach((point, index) => {
+            const distance = haversineMeters([point.lat, point.lng], [spot.lat, spot.lng]);
+            if (distance < nearestDistance) { nearestDistance = distance; nearest = index; }
+          });
+          const reach = Math.max(120, Math.abs(map.containerPointToLatLng([0, 0]).lat - map.containerPointToLatLng([0, 44]).lat) * 111320);
+          if (nearestDistance <= reach) {
+            const total = points[points.length - 1].cumMeters;
+            const here = points[nearest].cumMeters;
+            const first = [points[0].lat, points[0].lng], last = [points[points.length - 1].lat, points[points.length - 1].lng];
+            [-240, -120, 0, 120, 240].forEach(offset => {
+              const wanted = here + offset;
+              if (wanted < 0 || wanted > total) return;
+              const point = points.reduce((best, candidate) => Math.abs(candidate.cumMeters - wanted) < Math.abs(best.cumMeters - wanted) ? candidate : best, points[nearest]);
+              const place = [point.lat, point.lng];
+              // Jamais sur le départ ni l'arrivée : le calcul serait impossible.
+              if (haversineMeters(place, first) < 150 || haversineMeters(place, last) < 150) return;
+              added.push([point.lat, point.lng, group]);
+            });
+          }
+        }
+        if (!added.length) added.push([spot.lat, spot.lng, group]);
+        added.forEach(entry => avoidedSpots.push(entry));
         saveSpots();
         drawSpots();
         recompute();
@@ -9804,6 +9866,7 @@ const VeloGeocoding = (() => {
       }
       const waypoints = state.planMode === 'draw' ? state.customDrawPoints : state.waypoints;
       lines.push(`Points (${waypoints.length}) : ${waypoints.slice(0, 12).map(round).join(' | ')}${waypoints.length > 12 ? ' …' : ''}`);
+      if (cycleRouteBonusRefused) lines.push(`Préférence véloroutes refusée par BRouter : ${cycleRouteBonusRefused}`);
       lines.push(`Règles BRouter : ${JSON.stringify(CUSTOM_PROFILE_STATE)} · refus : ${customProfileIssue || 'aucun'} · dernier échec BRouter : ${brouterIssue || 'aucun'}`);
       lines.push(`Passages évités : ${avoidedSpots.length}`);
       const alternatives = routeAlternatives || [];
