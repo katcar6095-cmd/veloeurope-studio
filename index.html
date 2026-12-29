@@ -1024,7 +1024,7 @@
         <div id="visible-veloroutes-list" style="display:flex;flex-direction:column;gap:5px;max-height:165px;overflow-y:auto;font-size:12px;"></div>
       </div>
       <div style="text-align:right;"><button type="button" class="btn btn-outline" data-open-diagnostic style="padding:3px 8px;font-size:10px;" title="Copier un texte décrivant le parcours et les réglages pour le signaler">📋 Copier le diagnostic</button></div>
-      <div id="app-version" style="text-align:right;font-size:10px;color:#94a3b8;">Mise à jour : 23/12/2026 à 06:19</div>
+      <div id="app-version" style="text-align:right;font-size:10px;color:#94a3b8;">Mise à jour : 28/12/2026 à 23:16</div>
     </aside>
 
     <main id="map-container">
@@ -3816,12 +3816,22 @@ const VeloGeocoding = (() => {
         setRouteDirectionPaths(arrows);
       };
       paint();
+      // Le panneau ne doit pas garder les chiffres de l'ancien tracé pendant le calcul.
+      updateStatsUI(null);
+      updateDrawToolbar('calcul en cours…');
       setStatus(`Calcul du tracé entre ${pts.length} points...`);
       setRouteDownloadProgress(18, true);
-      await Promise.all(Array.from({ length: legCount }, async (_, i) => {
+      // Courte pause : si d'autres points sont posés aussitôt, ce calcul est abandonné avant de commencer.
+      await new Promise(resolve => setTimeout(resolve, 250));
+      if (requestId !== customDrawRequestId || state.planMode !== 'draw') return;
+      let nextLeg = 0;
+      const workers = Array.from({ length: Math.min(4, legCount) }, async () => {
+       while (nextLeg < legCount) {
+        const i = nextLeg++;
+        if (requestId !== customDrawRequestId || state.planMode !== 'draw') return;
         const from = latlngOf(pts[i]), to = latlngOf(pts[i + 1]);
         let routed = null;
-        try { routed = await fetchOsrmRoute([from, to], 'bike'); } catch (error) { console.warn('Tronçon non calculé', error); }
+        try { routed = await fetchOsrmRoute([from, to], 'bike', 0, true, null, false, [], true); } catch (error) { console.warn('Tronçon non calculé', error); }
         if (requestId !== customDrawRequestId || state.planMode !== 'draw') return;
         drawLegs[i] = routed && routed.coords && routed.coords.length >= 2 ? routed
           : { failed: true, coords: [from, to], distanceMeters: haversineMeters(from, to), provider: 'none' };
@@ -3833,9 +3843,13 @@ const VeloGeocoding = (() => {
         }
         paint();
         const done = drawLegs.filter(Boolean);
-        updateDrawToolbar(`${(done.reduce((sum, leg) => sum + (leg.distanceMeters || 0), 0) / 1000).toFixed(1).replace('.', ',')} km${done.length < legCount ? ' (calcul en cours…)' : ''}`);
+        updateDrawToolbar(done.length < legCount
+          ? `calcul en cours… ${done.length}/${legCount} tronçons`
+          : `${(done.reduce((sum, leg) => sum + (leg.distanceMeters || 0), 0) / 1000).toFixed(1).replace('.', ',')} km`);
         setRouteDownloadProgress(18 + Math.round(70 * done.length / legCount), true);
-      }));
+       }
+      });
+      await Promise.all(workers);
       if (requestId !== customDrawRequestId || state.planMode !== 'draw') return;
       renderCustomDrawList();
       const merged = mergeLegRoutes(drawLegs);
@@ -4281,10 +4295,11 @@ const VeloGeocoding = (() => {
     };
 
     let ROUTE_PREVIEW_HOOK = null;
-    async function fetchOsrmRouteUncached(coordsLatLng, profile = 'bike', alternativeIndex = 0, includeFallback = true, profileOverride = null, automaticLoop = false, requiredStops = []) {
+    async function fetchOsrmRouteUncached(coordsLatLng, profile = 'bike', alternativeIndex = 0, includeFallback = true, profileOverride = null, automaticLoop = false, requiredStops = [], quick = false) {
       const args = [coordsLatLng, profile, alternativeIndex, includeFallback, profileOverride, automaticLoop, requiredStops];
       const first = await fetchRouteOnce(...args, []);
-      const applies = profile === 'bike' && !profileOverride && avoidsUnpaved();
+      // « quick » : tracé dessiné point par point, le cycliste a choisi ses points, on ne recalcule pas.
+      const applies = !quick && profile === 'bike' && !profileOverride && avoidsUnpaved();
       if (alternativeIndex === 0 && first && typeof ROUTE_PREVIEW_HOOK === 'function') {
         try { ROUTE_PREVIEW_HOOK(first, coordsLatLng, applies && first.provider === 'brouter' && offroadMeters(first) > OFFROAD_LIMIT_METERS); } catch (_) {}
       }
@@ -4323,8 +4338,9 @@ const VeloGeocoding = (() => {
       return best;
     }
 
-    async function fetchOsrmRoute(coordsLatLng, profile = 'bike', alternativeIndex = 0, includeFallback = true, profileOverride = null, automaticLoop = false, requiredStops = []) {
+    async function fetchOsrmRoute(coordsLatLng, profile = 'bike', alternativeIndex = 0, includeFallback = true, profileOverride = null, automaticLoop = false, requiredStops = [], quick = false) {
       const key = JSON.stringify({
+        quick,
         coordsLatLng,
         profile,
         alternativeIndex,
@@ -4343,9 +4359,10 @@ const VeloGeocoding = (() => {
         includeFallback,
         profileOverride,
         automaticLoop,
-        requiredStops
+        requiredStops,
+        quick
       );
-      if (ROUTE_REQUEST_CACHE.size >= 60) ROUTE_REQUEST_CACHE.delete(ROUTE_REQUEST_CACHE.keys().next().value);
+      if (ROUTE_REQUEST_CACHE.size >= 400) ROUTE_REQUEST_CACHE.delete(ROUTE_REQUEST_CACHE.keys().next().value);
       ROUTE_REQUEST_CACHE.set(key, promise);
       const forget = () => { if (ROUTE_REQUEST_CACHE.get(key) === promise) ROUTE_REQUEST_CACHE.delete(key); };
       promise.then(route => { if (!route) forget(); }, forget);
