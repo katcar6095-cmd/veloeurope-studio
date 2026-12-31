@@ -161,6 +161,49 @@
       height: 100%;
       z-index: 1;
     }
+    .route-busy {
+      position: absolute; left: 50%; top: 46%; z-index: 700;
+      transform: translate(-50%, -50%) scale(.96);
+      pointer-events: none; opacity: 0; visibility: hidden;
+      transition: opacity .25s ease, transform .25s ease, top .25s ease, visibility 0s linear .25s;
+    }
+    .route-busy.show { opacity: 1; visibility: visible; transform: translate(-50%, -50%) scale(1); transition-delay: 0s; }
+    .route-busy.compact { top: 74px; }
+    .route-busy-card {
+      display: flex; flex-direction: column; align-items: center; gap: 6px;
+      padding: 18px 26px 16px; border-radius: 22px;
+      background: rgba(255, 255, 255, .72);
+      -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px);
+      box-shadow: 0 6px 24px rgba(15, 23, 42, .14);
+      color: var(--accent-dark); text-align: center; max-width: min(86vw, 340px);
+    }
+    .route-busy.compact .route-busy-card { flex-direction: row; gap: 12px; padding: 8px 16px 8px 12px; border-radius: 999px; background: rgba(255, 255, 255, .8); }
+    .route-busy-bike { width: 150px; height: auto; overflow: visible; }
+    .route-busy.compact .route-busy-bike { width: 64px; }
+    .route-busy-text { font-weight: 600; font-size: 15px; line-height: 1.25; }
+    .route-busy.compact .route-busy-text { font-size: 13px; text-align: left; white-space: nowrap; }
+    .route-busy.compact .route-busy-card { max-width: 94vw; }
+    .route-busy-sub { font-size: 12px; color: var(--muted); min-height: 14px; }
+    .route-busy-sub:empty { display: none; }
+    .route-busy.compact .route-busy-sub { display: none; }
+    .route-busy .rb-tire { fill: none; stroke: #14532d; stroke-width: 5; }
+    .route-busy .rb-rim { fill: none; stroke: #34d399; stroke-width: 2.5; }
+    .route-busy .rb-spoke { fill: none; stroke: #6ee7b7; stroke-width: 1.4; stroke-linecap: round; }
+    .route-busy .rb-frame { fill: none; stroke: #14532d; stroke-width: 5; stroke-linecap: round; stroke-linejoin: round; }
+    .route-busy .rb-hub { fill: #fff; stroke: #14532d; stroke-width: 3; }
+    .route-busy .rb-thin { stroke-width: 3.5; }
+    .route-busy .rb-saddle { fill: none; stroke: #14532d; stroke-width: 6; stroke-linecap: round; }
+    .route-busy .rb-bag { fill: #a7f3d0; stroke: #14532d; stroke-width: 3.5; }
+    .route-busy .rb-road { fill: none; stroke: #94a3b8; stroke-width: 3; stroke-linecap: round; stroke-dasharray: 10 9; animation: rb-road .7s linear infinite; }
+    .route-busy .rb-wheel { animation: rb-spin 1s linear infinite; }
+    .route-busy .rb-bob { animation: rb-bob .5s ease-in-out infinite alternate; }
+    @keyframes rb-spin { to { transform: rotate(360deg); } }
+    @keyframes rb-road { to { stroke-dashoffset: 19; } }
+    @keyframes rb-bob { from { transform: translateY(0); } to { transform: translateY(-1.5px); } }
+    @media (prefers-reduced-motion: reduce) {
+      .route-busy .rb-wheel, .route-busy .rb-bob, .route-busy .rb-road { animation: none; }
+    }
+    @media (max-width: 820px) { .route-busy { top: 30%; } .route-busy.compact { top: 64px; } }
     .floating-bar {
       position: absolute;
       top: 12px;
@@ -1024,7 +1067,7 @@
         <div id="visible-veloroutes-list" style="display:flex;flex-direction:column;gap:5px;max-height:165px;overflow-y:auto;font-size:12px;"></div>
       </div>
       <div style="text-align:right;"><button type="button" class="btn btn-outline" data-open-diagnostic style="padding:3px 8px;font-size:10px;" title="Copier un texte décrivant le parcours et les réglages pour le signaler">📋 Copier le diagnostic</button></div>
-      <div id="app-version" style="text-align:right;font-size:10px;color:#94a3b8;">Mise à jour : 28/12/2026 à 23:16</div>
+      <div id="app-version" style="text-align:right;font-size:10px;color:#94a3b8;">Mise à jour : 31/12/2026 à 05:50</div>
     </aside>
 
     <main id="map-container">
@@ -1066,6 +1109,37 @@
           <button id="dt-reverse" type="button" title="Inverser le sens du parcours">⇄ Inverser</button>
           <button id="dt-clear" type="button" title="Effacer tout le tracé">🗑 Effacer</button>
           <button id="dt-done" type="button" class="dt-primary" title="Terminer et passer à l’export">✓ Terminer</button>
+        </div>
+      </div>
+      <div id="route-busy" class="route-busy" role="status" aria-live="polite" aria-hidden="true">
+        <div class="route-busy-card">
+          <svg class="route-busy-bike" viewBox="0 0 200 120" aria-hidden="true" focusable="false">
+            <g class="rb-bob">
+              <g class="rb-wheel" style="transform-origin:48px 76px">
+                <circle cx="48" cy="76" r="30" class="rb-tire"/>
+                <circle cx="48" cy="76" r="24.5" class="rb-rim"/>
+                <path d="M48 52V100M24 76H72M31 59L65 93M65 59L31 93" class="rb-spoke"/>
+                <circle cx="48" cy="76" r="3" class="rb-hub"/>
+              </g>
+              <g class="rb-wheel" style="transform-origin:152px 76px">
+                <circle cx="152" cy="76" r="30" class="rb-tire"/>
+                <circle cx="152" cy="76" r="24.5" class="rb-rim"/>
+                <path d="M152 52V100M128 76H176M135 59L169 93M169 59L135 93" class="rb-spoke"/>
+                <circle cx="152" cy="76" r="3" class="rb-hub"/>
+              </g>
+              <path d="M48 76L98 80L86 46L136 44L98 80M86 46L48 76M136 44L152 76" class="rb-frame"/>
+              <path d="M86 46L84 37" class="rb-frame"/><path d="M75 36H94" class="rb-saddle"/>
+              <path d="M136 44L134 33M124 32H144" class="rb-frame"/>
+              <path d="M48 76L60 52H34M60 52L84 46" class="rb-frame rb-thin"/>
+              <rect x="26" y="54" width="30" height="26" rx="6" class="rb-bag"/>
+              <rect x="127" y="16" width="22" height="14" rx="4" class="rb-bag"/>
+              <circle cx="98" cy="80" r="5" class="rb-hub"/>
+              <path d="M98 80L104 92" class="rb-frame rb-thin"/><path d="M100 92H109" class="rb-saddle rb-thin"/>
+            </g>
+            <path d="M10 112H190" class="rb-road"/>
+          </svg>
+          <div class="route-busy-text">On vous prépare votre itinéraire&nbsp;!</div>
+          <div class="route-busy-sub" id="route-busy-sub"></div>
         </div>
       </div>
       <div id="map"></div>
@@ -3437,7 +3511,40 @@ const VeloGeocoding = (() => {
       });
     }
 
+    // Pastille « On vous prépare votre itinéraire » : affichée après 0,4 s de calcul (pas de scintillement sur les calculs instantanés).
+    const busyOverlayState = { timer: 0, safety: 0, tick: 0, since: 0, on: false };
+    function setRouteBusy(active) {
+      const el = document.getElementById('route-busy');
+      if (!el) return;
+      if (active) {
+        if (busyOverlayState.on) return;
+        busyOverlayState.on = true;
+        busyOverlayState.since = Date.now();
+        busyOverlayState.timer = window.setTimeout(() => {
+          el.classList.add('show');
+          el.setAttribute('aria-hidden', 'false');
+        }, 400);
+        busyOverlayState.tick = window.setInterval(() => {
+          const sub = document.getElementById('route-busy-sub');
+          const sec = Math.round((Date.now() - busyOverlayState.since) / 1000);
+          if (sub) sub.textContent = sec >= 6 ? `${sec} s…` : '';
+        }, 1000);
+        busyOverlayState.safety = window.setTimeout(() => setRouteBusy(false), 240000);
+      } else {
+        busyOverlayState.on = false;
+        window.clearTimeout(busyOverlayState.timer);
+        window.clearTimeout(busyOverlayState.safety);
+        window.clearInterval(busyOverlayState.tick);
+        el.classList.remove('show', 'compact');
+        el.style.top = '';
+        el.setAttribute('aria-hidden', 'true');
+        const sub = document.getElementById('route-busy-sub');
+        if (sub) sub.textContent = '';
+      }
+    }
+
     function setRouteDownloadProgress(percent, active = true) {
+      setRouteBusy(!!active);
       const progress = document.getElementById('route-download-progress');
       const bar = document.getElementById('route-download-progress-bar');
       if (!progress || !bar) return;
@@ -7781,6 +7888,18 @@ const VeloGeocoding = (() => {
 
     // Affiche un tracé dès qu'il est prêt, pendant que les variantes se calculent.
     function showPreliminaryRoute(route, message) {
+      const busyEl = document.getElementById('route-busy');
+      if (busyEl) {
+        busyEl.classList.add('compact');
+        // On place la pastille réduite sous les boutons de la carte, pour qu'elle ne les recouvre pas.
+        const host = busyEl.parentElement.getBoundingClientRect();
+        let low = 0;
+        document.querySelectorAll('.floating-bar').forEach(bar => {
+          const box = bar.getBoundingClientRect();
+          if (box.height > 0 && box.top < host.top + 220) low = Math.max(low, box.bottom - host.top);
+        });
+        busyEl.style.top = `${Math.max(window.innerWidth <= 820 ? 84 : 64, low + 12)}px`;
+      }
       routeAlternatives = [route];
       selectedRouteAlternativeIndex = 0;
       selectRouteAlternative(0).catch(error => console.warn(error));
@@ -9800,6 +9919,7 @@ const VeloGeocoding = (() => {
     document.getElementById('mode-vtc').addEventListener('click', () => setPractice('vtc', 'Profil VTC'));
 
     function setPlanMode(mode) {
+      setRouteBusy(false);
       if (identifyingVeloroutes) setIdentificationMode(false, false);
       pushHistorySnapshot();
       state.planMode = mode;
